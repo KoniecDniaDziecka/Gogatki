@@ -5,6 +5,8 @@
     const window = unsafeWindow;
     function createTileDock({onCleanup = () => {}} = {}) {
         const specs = [
+            {id:'standalone-free-gift', name:'Gift', gift:true},
+            {id:'standalone-fullmetal', name:'Ulepa', control:'[data-min]'},
             {id:'gogatki-blogo-plus', name:'Błogo+', control:'.gear', shadow:true, clickToOpen:true, icon:'blessing'},
             {id:'gogatki-kupiec-plus', name:'Kupiec+', control:'.gear', shadow:true, clickToOpen:true, icon:'coins'},
             {id:'gogatki-item-tips', name:'Koszty ulepszeń', control:'.gear', shadow:true, clickToOpen:true},
@@ -12,8 +14,6 @@
             {id:'gogatki-proximity-build', name:'Zestaw pod przeciwnika', control:'.gear', shadow:true, click:true, activeControl:true, activeEvent:'gogatki:toggle-active'},
             {id:'gogatki-mapa-plus', name:'Mapa+', control:'.open-map', click:true, icon:'map'},
             {id:'kamyki-overlay', name:'Kamyki', control:'button', activeControl:true, toggleOnly:true, toggleOnClick:true, icon:'pyramid'},
-            {id:'standalone-free-gift', name:'Gift', gift:true},
-            {id:'standalone-fullmetal', name:'Ulepa', control:'[data-min]'},
             {id:'standalone-loot-filter', name:'Lootfilter', control:'[data-settings]', click:true, activeControl:true, icon:'bag'},
             {id:'wolacz-global-panel', name:'Wołacz Kolosy', control:'[aria-label="Uchwyt do przesuwania przycisku"]', icon:'megaphone'},
             {id:'pvp-clan-notificator', name:'PVP Info', control:'[data-settings]'},
