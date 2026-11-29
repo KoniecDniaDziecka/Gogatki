@@ -1284,7 +1284,8 @@ html[data-cyberpunk-ni="on"] .layer.interface-layer :is(.positioner.top .hud-con
   --cp-map-status-hi: #9ab0bd;
   --cp-map-status-mid: #607c8e;
   --cp-map-status-low: #293d49;
-  background: linear-gradient(135deg, var(--cp-map-status-hi), var(--cp-map-status-mid) 45%, var(--cp-map-status-low)) center / 100% 100% no-repeat !important;
+  background: conic-gradient(from -30deg, var(--cp-map-status-mid) 0deg 255deg, #344b5a 257deg 360deg) center / 100% 100% no-repeat !important;
+  border-radius: 50% !important;
 }
 html[data-cyberpunk-ni="on"] .layer.interface-layer :is(.positioner.top .hud-container .map_ball, .location-wrapper-light-mode .location-wrapper-border .map-ball).green {
   --cp-map-status-hi: #78d9c2;
@@ -1311,19 +1312,25 @@ html[data-cyberpunk-ni="on"] .layer.interface-layer .positioner.top .hud-contain
   border-radius: 50% !important;
 }
 
-html[data-cyberpunk-ni="on"] .layer.interface-layer .positioner.top .hud-container .map_ball::after {
+/* Wybrany wariant Pierścień: kolorowy łuk, ciemny środek i kropka.
+ * Procenty skalują grafikę do natywnego pola obu wariantów interfejsu. */
+html[data-cyberpunk-ni="on"] .layer.interface-layer :is(.positioner.top .hud-container .map_ball, .location-wrapper-light-mode .location-wrapper-border .map-ball)::before,
+html[data-cyberpunk-ni="on"] .layer.interface-layer :is(.positioner.top .hud-container .map_ball, .location-wrapper-light-mode .location-wrapper-border .map-ball)::after {
   content: "" !important;
   position: absolute !important;
-  left: 15% !important;
-  top: 15% !important;
-  width: 70% !important;
-  height: 70% !important;
   box-sizing: border-box !important;
   transform: none !important;
   border-radius: 50% !important;
-  border: 1px solid var(--cp-map-status-hi) !important;
-  background: none !important;
+  border: 0 !important;
   pointer-events: none !important;
+}
+html[data-cyberpunk-ni="on"] .layer.interface-layer :is(.positioner.top .hud-container .map_ball, .location-wrapper-light-mode .location-wrapper-border .map-ball)::before {
+  inset: 12.5% !important;
+  background: var(--cp-panel) !important;
+}
+html[data-cyberpunk-ni="on"] .layer.interface-layer :is(.positioner.top .hud-container .map_ball, .location-wrapper-light-mode .location-wrapper-border .map-ball)::after {
+  inset: 37.5% !important;
+  background: var(--cp-map-status-hi) !important;
 }
 
 }
