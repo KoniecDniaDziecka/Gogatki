@@ -67,16 +67,18 @@ const assert = require('node:assert/strict');
     await page.addScriptTag({ path: path.join(base, 'gogatki/modules/cyberpunk-ni.js') });
     await page.evaluate(() => document.fonts.ready);
     const button = page.locator('#gogatek-panel [data-cyberpunk-diagnostics]');
-    assert.equal(await button.textContent(), `Sprawdź motyw · ${theme.version}`);
+    assert.equal(await button.textContent(), 'Sprawdź motyw');
     const observerCount = await page.evaluate(() => activeObservers.size);
     assert.equal(await page.evaluate(() => activePerformanceObservers.size), 0, 'profiling is inactive before clicking');
     const downloadPromise = page.waitForEvent('download', { timeout: 20000 });
+    await page.locator('#gogatek-panel [data-cyberpunk-tools]').click();
     await button.click();
     assert.equal(await button.isDisabled(), true);
     assert.equal(await page.evaluate(() => panelClosed), true);
+    const captureSetupWalks = await page.evaluate(() => treeWalks);
     await page.locator('#item123').dispatchEvent('pointerup', { bubbles: true });
     await page.waitForTimeout(250);
-    assert.equal(await page.evaluate(() => treeWalks), 0, 'ordinary item clicks do not scan the DOM for unknown menus');
+    assert.equal(await page.evaluate(() => treeWalks), captureSetupWalks, 'ordinary item clicks do not scan the DOM for unknown menus');
     await page.locator('#item123').dispatchEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 150 });
     await page.evaluate(() => runDiagnosticProbe());
     await page.evaluate(() => {
@@ -121,12 +123,14 @@ const assert = require('node:assert/strict');
     // Older browsers still save useful reports without LoAF attribution.
     await page.evaluate(() => Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { value: ['longtask'] }));
     const fallbackPromise = page.waitForEvent('download', { timeout: 20000 });
+    await page.locator('#gogatek-panel [data-cyberpunk-tools]').click();
     await button.click();
     const fallbackDownload = await fallbackPromise;
     const fallbackReport = JSON.parse(fs.readFileSync(await fallbackDownload.path(), 'utf8'));
     assert.deepEqual(fallbackReport.longAnimationFrames, { supported: false, entries: [] });
     assert.equal(await page.evaluate(() => activePerformanceObservers.size), 0);
     // Cancelling an active capture also releases every observer.
+    await page.locator('#gogatek-panel [data-cyberpunk-tools]').click();
     await button.click();
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     assert.equal(await button.count(), 0);

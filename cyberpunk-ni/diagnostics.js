@@ -4,21 +4,68 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
   const document = window.document;
   const panel = document.getElementById('gogatek-panel')?.shadowRoot;
   const footer = panel?.querySelector('footer');
-  if (!footer || footer.querySelector('[data-cyberpunk-diagnostics]')) return () => {};
+  if (!footer || footer.querySelector('[data-cyberpunk-tools]')) return () => {};
+  const tools = document.createElement('div');
+  tools.style.cssText = 'display:inline-block;position:relative;margin-left:4px;';
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'refresh-list';
+  trigger.dataset.cyberpunkTools = 'true';
+  trigger.textContent = 'Narzędzia';
+  trigger.title = 'Diagnostyka motywu i porównanie płynności';
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.setAttribute('aria-controls', 'gogatki-theme-tools');
+  const menu = document.createElement('div');
+  menu.id = 'gogatki-theme-tools';
+  menu.hidden = true;
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', 'Narzędzia motywu');
+  menu.style.cssText = 'position:absolute;left:0;bottom:calc(100% + 4px);width:190px;padding:4px;background:#171b20;border:1px solid #668298;border-radius:4px;box-shadow:0 3px 12px #0008;z-index:2;box-sizing:border-box;';
+  tools.append(trigger, menu);
+  footer.insertBefore(tools, footer.querySelector('.apply'));
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'refresh-list';
   button.dataset.cyberpunkDiagnostics = 'true';
-  button.textContent = `Sprawdź motyw · ${theme.version}`;
-  button.title = 'Zapisuje lokalny raport wydajności: przez 10 sekund poruszaj się lub walcz.';
-  footer.insertBefore(button, footer.querySelector('.apply'));
+  button.textContent = 'Sprawdź motyw';
+  button.title = `Motyw ${theme.version}. Zapisuje lokalny raport wydajności: przez 10 sekund poruszaj się lub walcz.`;
+  menu.append(button);
   const comparison = document.createElement('button');
   comparison.type = 'button';
   comparison.className = 'refresh-list';
   comparison.dataset.cyberpunkComparison = 'true';
   comparison.textContent = 'Porównaj płynność';
   comparison.title = 'Przez około 22 sekundy walcz lub poruszaj się. Test porówna motyw włączony i wyłączony, a następnie go przywróci. Esc przerywa test.';
-  if (runtime?.setSuspended) footer.insertBefore(comparison, footer.querySelector('.apply'));
+  if (runtime?.setSuspended) menu.append(comparison);
+  for (const action of [button, comparison]) action.style.cssText = 'display:block;width:100%;margin:0;padding:6px 7px;text-align:left;white-space:normal;';
+  function closeTools(restoreFocus = false) {
+    const hadFocus = menu.contains(panel.activeElement);
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus || hadFocus) trigger.focus();
+  }
+  function openTools() {
+    menu.style.position = 'absolute';
+    menu.style.marginTop = '0';
+    menu.hidden = false;
+    const top = Math.max(0, footer.closest('section')?.getBoundingClientRect().top || 0);
+    if (menu.getBoundingClientRect().top < top) {
+      menu.style.position = 'static';
+      menu.style.marginTop = '4px';
+    }
+    trigger.setAttribute('aria-expanded', 'true');
+    button.focus();
+  }
+  trigger.addEventListener('click', () => { if (menu.hidden) openTools(); else closeTools(); });
+  trigger.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown') { event.preventDefault(); openTools(); }
+  });
+  tools.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); event.stopPropagation(); closeTools(true); }
+  });
+  const onOutside = event => { if (!event.composedPath().includes(tools)) closeTools(); };
+  document.addEventListener('pointerdown', onOutside, true);
+  tools.addEventListener('focusout', event => { if (!tools.contains(event.relatedTarget)) closeTools(); });
   let disposed = false;
   let cancel = null;
   let comparing = false;
@@ -377,7 +424,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     document.body.append(link); link.click(); link.remove();
     window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 10000);
   }
-  function busy(value) { button.disabled = value; comparison.disabled = value; }
+  function busy(value) { trigger.disabled = value; button.disabled = value; comparison.disabled = value; }
   function settlePhase() {
     return new Promise(resolve => {
       const timer = window.setTimeout(() => { cancel = null; resolve(true); }, 500);
@@ -386,6 +433,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
   }
   comparison.addEventListener('click', async () => {
     if (comparison.disabled || disposed) return;
+    closeTools();
     busy(true);
     comparing = true;
     let cancelled = false;
@@ -420,6 +468,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
   });
   button.addEventListener('click', async () => {
     if (button.disabled || disposed) return;
+    closeTools();
     busy(true);
     panel.querySelector('section header button[aria-label="Zamknij"]')?.click();
     try {
@@ -433,6 +482,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     disposed = true;
     cancel?.();
     if (comparing) runtime.setSuspended(false);
-    button.remove(); comparison.remove();
+    document.removeEventListener('pointerdown', onOutside, true);
+    tools.remove();
   };
 }

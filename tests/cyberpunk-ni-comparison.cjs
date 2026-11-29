@@ -45,6 +45,7 @@ const assert = require('node:assert/strict');
     const regular = page.locator('#gogatek-panel [data-cyberpunk-diagnostics]');
     const baselineObservers = await page.evaluate(() => activeObservers.size);
     const capturePromise = page.waitForEvent('download', {timeout:30000});
+    await page.locator('#gogatek-panel [data-cyberpunk-tools]').click();
     await comparison.click();
     assert.equal(await regular.isDisabled(), true, 'captures cannot overlap');
     const download = await capturePromise;
@@ -68,6 +69,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(()=>activePerformanceObservers.size),0);
     assert.equal(await comparison.isDisabled(),false);
     // Abort while the whole theme runtime is stopped; restore current HP.
+    await page.locator('#gogatek-panel [data-cyberpunk-tools]').click();
     await comparison.click();
     await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-cyberpunk-ni'),null,{timeout:10000});
     assert.equal(await page.locator('.cp-hp-disc').count(),0);
@@ -81,6 +83,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(()=>activeObservers.size),baselineObservers);
     assert.equal(await page.evaluate(()=>activePerformanceObservers.size),0);
     // Navigating away during an off phase must not restart a destroyed runtime.
+    await page.locator('#gogatek-panel [data-cyberpunk-tools]').click();
     await comparison.click();
     await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-cyberpunk-ni'),null,{timeout:10000});
     await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
