@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gogatki — panel dodatków
 // @namespace    gogatek.local
-// @version      0.9.12
+// @version      0.9.13
 // @description  Wspólny panel i przełączniki dodatków do Margonem.
 // @match        https://*.margonem.pl/*
 // @match        https://*.margonem.com/*
@@ -17,6 +17,7 @@
 // @exclude      *://commons.margonem.com/*
 // @exclude      *://new.margonem.pl/*
 // @exclude      *://new.margonem.com/*
+// @grant        GM_info
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        unsafeWindow
@@ -446,6 +447,69 @@ const fallbackCatalogue = {"schemaVersion":1,"modules":[{"id":"ulepa","name":"Ul
     installMainLauncher(cleanup => window.addEventListener('pagehide', cleanup, {once:true}));
     void loadDock();
     updateCatalogue();
+    installUpdateNotice(fetchSource);
+    }
+    function installUpdateNotice(fetchSource) {
+        const installed = typeof GM_info !== 'undefined' ? GM_info?.script?.version : null;
+        const scriptUrl = 'https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/gogatki.user.js';
+        function parts(version) {
+            if (typeof version !== 'string' || version.length > 80 || !/^\d+(?:\.\d+)*$/.test(version)) return null;
+            const values = version.split('.').map(Number);
+            return values.every(value => Number.isSafeInteger(value) && value >= 0) ? values : null;
+        }
+        function newer(candidate, current) {
+            const a = parts(candidate), b = parts(current);
+            if (!a || !b) return false;
+            for (let i = 0; i < Math.max(a.length,b.length); i++) {
+                const difference = (a[i] || 0) - (b[i] || 0);
+                if (difference) return difference > 0;
+            }
+            return false;
+        }
+        if (!parts(installed)) return;
+        let stopped = false, checking = false, offered = null, notice = null;
+        function dismiss() { notice?.remove(); notice = null; }
+        function show(version) {
+            dismiss();
+            notice = document.createElement('div'); notice.id = 'gogatki-update-notice';
+            notice.style.cssText = 'all:initial;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:300px;max-width:calc(100vw - 24px);z-index:2147483647;';
+            const root = notice.attachShadow({mode:'open'});
+            root.innerHTML = `<style>
+                :host{color:#c7d0d9;font:12px/1.45 Arial,sans-serif}*{box-sizing:border-box;font:inherit;text-shadow:none;-webkit-text-stroke:0}
+                section{color:#c7d0d9;font:12px/1.45 Arial,sans-serif;background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden;box-shadow:0 6px 22px #0008}
+                header{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#252b31}strong{flex:1;color:#12c9bd;font-weight:600}
+                .close{display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:2px;background:none;color:#b1c0cb;border:0}
+                main{padding:10px}p{margin:0 0 10px}.actions{display:flex;gap:6px}button,a{cursor:pointer;border:1px solid #6d879a;border-radius:3px;padding:5px 10px;color:#c7d0d9;background:#38566c;text-decoration:none;text-align:center}
+                .update{flex:1;color:#edf3f7}.later{background:#252b31}button:hover,a:hover{border-color:#12c9bd}button:focus-visible,a:focus-visible{outline:2px solid #12c9bd;outline-offset:2px}
+            </style><section role="dialog" aria-modal="false" aria-label="Aktualizacja Gogatków"><header><strong>Aktualizacja Gogatków</strong><button type="button" class="close" aria-label="Zamknij powiadomienie"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><main><p></p><div class="actions"><a class="update" target="_blank" rel="noopener noreferrer">Aktualizuj</a><button type="button" class="later">Później</button></div></main></section>`;
+            root.querySelector('p').textContent = 'Dostępna jest wersja ' + version + '. Masz zainstalowaną wersję ' + installed + '.';
+            const url = new URL(scriptUrl); url.searchParams.set('v',version);
+            root.querySelector('.update').href = url.href;
+            for (const selector of ['.close','.later']) root.querySelector(selector).addEventListener('click',dismiss);
+            for (const type of ['pointerdown','mousedown','click','dblclick']) notice.addEventListener(type,event => event.stopPropagation());
+            notice.addEventListener('keydown',event => {
+                if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
+                event.stopPropagation();
+            });
+            document.body.append(notice);
+        }
+        async function check() {
+            if (stopped || checking) return;
+            checking = true;
+            try {
+                const url = new URL(scriptUrl); url.searchParams.set('t',String(Date.now()));
+                const source = await fetchSource(url.href);
+                const metadata = source.match(/^\s*\/\/ ==UserScript==\s*\r?\n([\s\S]*?)\/\/ ==\/UserScript==/);
+                const version = metadata?.[1].match(/^\/\/\s*@version\s+(\S+)\s*$/m)?.[1];
+                const namespace = metadata?.[1].match(/^\/\/\s*@namespace\s+(\S+)\s*$/m)?.[1];
+                if (stopped || namespace !== 'gogatek.local' || !newer(version,installed) || (offered && !newer(version,offered))) return;
+                offered = version; show(version);
+            } catch { /* Offline checks do not affect the panel or running addons. */ }
+            finally { checking = false; }
+        }
+        const timer = window.setInterval(check,30 * 60 * 1000);
+        window.addEventListener('pagehide',() => { stopped = true; window.clearInterval(timer); dismiss(); },{once:true});
+        void check();
     }
     function installMainLauncher(onCleanup) {
         const widgetKey = 'gogatki_addonsManager';
