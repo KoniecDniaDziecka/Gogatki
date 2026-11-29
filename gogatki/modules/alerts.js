@@ -1,7 +1,7 @@
-// Alerts 1.1.1 — Level Up Alert, Status Alert, No More Alerts i Forget Me Not (Maddonz, Barlag).
+// Alerty+ 1.2.0 — Level Up Alert, Status Alert, No More Alerts i Forget Me Not (Maddonz, Barlag).
 GogatkiRuntime.register({
   id: 'alerts',
-  name: 'Alerts',
+  name: 'Alerty+',
   description: 'Poziom, statusy w walce, zwykłe alerty i przypomnienie o wyczerpaniu.',
   start() {
     const window = unsafeWindow;
@@ -160,6 +160,27 @@ GogatkiRuntime.register({
 
   function reminderKey() { return `alerts:forget-me-not:last:${window.location.host}:${hero()?.id}`; }
 
+  function reminderModeKey() {
+    return hero()?.id ? `alerts:exhaustion:mode:${window.location.host}:${hero().id}` : null;
+  }
+
+  function reminderMode() {
+    const key = reminderModeKey();
+    if (!key) return 0;
+    let value;
+    try { value = GM_getValue(key, 0); } catch {}
+    return value === 1 || value === 2 ? value : 0;
+  }
+
+  function syncReminderMode() {
+    if (!root) return;
+    const option = reminderMode();
+    for (const input of root.querySelectorAll('[data-reminder-option]')) {
+      input.checked = Number(input.dataset.reminderOption) === option;
+      input.disabled = !settings.forgetMeNot || !reminderModeKey();
+    }
+  }
+
   function lastReminder() {
     let value;
     try { value = GM_getValue(reminderKey(), null); } catch {}
@@ -176,6 +197,7 @@ GogatkiRuntime.register({
     if (!root) return;
     root.querySelector('.reminder-status').textContent = text;
     root.querySelector('.check-reminder').disabled = !settings.forgetMeNot || reminderBusy;
+    syncReminderMode();
   }
 
   function cancelReminder() {
@@ -271,12 +293,16 @@ GogatkiRuntime.register({
       if (!skills?.quest_bonuses?.timeTickets?.lvl || !skills.quest_bonuses_use || skills.quest_bonuses_use.timeTickets) {
         updateReminderStatus('Zmiana wyczerpania jest niedostępna lub została już wykorzystana.'); return;
       }
-      updateReminderStatus('Wybierz zmianę wyczerpania w przypomnieniu.');
-      const option = await askReminder(identity);
+      let option = reminderMode();
+      if (!option) {
+        updateReminderStatus('Wybierz zmianę wyczerpania w przypomnieniu.');
+        option = await askReminder(identity);
+      } else updateReminderStatus(option === 2 ? 'Automatycznie zmniejszam wyczerpanie…' : 'Automatycznie zwiększam wyczerpanie…');
       if (option == null || !current()) return;
       if (option) {
-        await requestClan('clan&a=skills_use&name=timeTickets&opt=' + option, identity);
+        const result = await requestClan('clan&a=skills_use&name=timeTickets&opt=' + option, identity);
         if (!current()) return;
+        if (!result.clan_skills?.quest_bonuses_use?.timeTickets) throw new Error('Gra nie potwierdziła zmiany wyczerpania. Spróbuj ponownie.');
       }
       try { GM_setValue(reminderKey(), Date.now()); } catch {}
       updateReminderStatus(option ? 'Wysłano zmianę wyczerpania.' : 'Kolejne przypomnienie za 8 godzin.');
@@ -338,7 +364,7 @@ GogatkiRuntime.register({
       createPanel();
       try { checkLevel(); } catch (error) { console.error('[Alerty]', error); }
     }
-    const identity = reminderIdentity();
+    const identity = reminderIdentity() ?? reminderModeKey();
     if (identity !== reminderCharacter) {
       cancelReminder(); reminderCharacter = identity; reminderAttempt = 0; updateReminderStatus('');
     }
@@ -375,6 +401,7 @@ GogatkiRuntime.register({
         small{display:block;font-size:11px;line-height:1.4;color:#b1c0cb;margin:4px 0 0 21px}
         input[type=checkbox]{appearance:none;display:grid;place-content:center;flex:0 0 14px;width:14px;height:14px;margin:0;border:1px solid #668298;border-radius:2px;background:#171b20}
         input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}
+        .reminder-modes{display:grid;gap:6px;margin:7px 0 0 21px;font-size:11px}
         .options{display:grid;gap:8px;padding:8px 0 0;border-top:1px solid #668298}
         .audio-label{display:grid;gap:5px}
         input[type=url]{width:100%;min-width:0;background:#252b31;border:1px solid #668298;border-radius:3px;padding:6px;color:#c7d0d9;font:12px Arial,sans-serif}
@@ -384,13 +411,13 @@ GogatkiRuntime.register({
         .collapsed .gear{width:100%;height:100%}
         .collapsed .name,.collapsed main{display:none}
       </style>
-      <section class="panel" aria-label="Alerts">
-        <header><span class="name">Alerts</span><button class="gear" type="button" aria-label="Pokaż opcje alertów" title="LPM: opcje · PPM: zwiń">${icon('gear')}</button></header>
+      <section class="panel" aria-label="Alerty+">
+        <header><span class="name">Alerty+</span><button class="gear" type="button" aria-label="Pokaż opcje alertów" title="LPM: opcje · PPM: zwiń">${icon('gear')}</button></header>
         <main>
-          <div class="tile"><label class="module"><input type="checkbox" data-key="level">Level Up Alert</label><small>Ostrzega, gdy zostaje 5% lub mniej do poziomu.</small></div>
-          <div class="tile"><label class="module"><input type="checkbox" data-key="status">Status Alert</label><small>Wiadomość i dźwięk o efektach w walce.</small></div>
-          <div class="tile"><label class="module"><input type="checkbox" data-key="noMore">No More Alerts</label><small>Zwykłe alerty jako wiadomości. Pytania pozostają.</small></div>
-          <div class="tile"><label class="module"><input type="checkbox" data-key="forgetMeNot">Forget Me Not</label><small>Przypomnienie o klanowej zmianie wyczerpania co 8 godzin.</small><button class="check-reminder" type="button">Sprawdź wyczerpanie</button><small class="reminder-status" role="status"></small></div>
+          <div class="tile"><label class="module"><input type="checkbox" data-key="level">Level Up</label><small>Ostrzega, gdy zostaje 5% lub mniej do poziomu.</small></div>
+          <div class="tile"><label class="module"><input type="checkbox" data-key="status">Status</label><small>Wiadomość i dźwięk o efektach w walce.</small></div>
+          <div class="tile"><label class="module"><input type="checkbox" data-key="noMore">No More</label><small>Zwykłe alerty jako wiadomości. Pytania pozostają.</small></div>
+          <div class="tile"><label class="module"><input type="checkbox" data-key="forgetMeNot">Wyczerpanie</label><small>Klanowa zmiana wyczerpania co 8 godzin.</small><div class="reminder-modes"><label><input type="checkbox" data-reminder-option="2">Automatycznie zmniejsz</label><label><input type="checkbox" data-reminder-option="1">Automatycznie zwiększ</label></div><small>Wybór dla tej postaci. Bez zaznaczenia pojawi się pytanie. Automatyka działa, gdy umiejętność klanowa jest dostępna.</small><button class="check-reminder" type="button">Sprawdź wyczerpanie</button><small class="reminder-status" role="status"></small></div>
           <div class="options" hidden>
             ${Object.entries(names).map(([key, name]) => `<label><input type="checkbox" data-status="${key}">${name}</label>`).join('')}
             <label><input type="checkbox" data-key="mute">Wycisz dźwięk statusów</label>
@@ -401,7 +428,7 @@ GogatkiRuntime.register({
         </main>
       </section>`;
     document.body.appendChild(panel);
-    for (const input of root.querySelectorAll('input[type=checkbox]')) {
+    for (const input of root.querySelectorAll('input[data-key],input[data-status]')) {
       const key = input.dataset.key;
       const status = input.dataset.status;
       input.checked = status ? settings.statuses[status] : settings[key];
@@ -416,6 +443,15 @@ GogatkiRuntime.register({
         save();
       });
     }
+    for (const input of root.querySelectorAll('[data-reminder-option]')) input.addEventListener('change', () => {
+      const key = reminderModeKey();
+      if (!key) { syncReminderMode(); return; }
+      const option = input.checked ? Number(input.dataset.reminderOption) : 0;
+      try { GM_setValue(key, option); } catch {}
+      cancelReminder(); reminderAttempt = 0;
+      updateReminderStatus(option ? 'Zapisano automatyczną zmianę wyczerpania dla tej postaci.' : 'Włączono pytanie o zmianę wyczerpania dla tej postaci.');
+      void checkReminder();
+    });
     root.querySelector('.check-reminder').addEventListener('click', () => { void checkReminder(true); });
     updateReminderStatus();
     const urlInput = root.querySelector('input[type=url]');
@@ -495,7 +531,7 @@ GogatkiRuntime.register({
     root.querySelector('.options').hidden = !settings.settings;
     const gear = root.querySelector('.gear');
     gear.innerHTML = icon(settings.collapsed ? 'bell' : 'gear');
-    gear.setAttribute('aria-label', settings.collapsed ? 'Rozwiń Alerts' : 'Pokaż lub schowaj opcje alertów');
+    gear.setAttribute('aria-label', settings.collapsed ? 'Rozwiń Alerty+' : 'Pokaż lub schowaj opcje alertów');
     gear.setAttribute('aria-expanded', String(!settings.collapsed && settings.settings));
     clampPosition();
   }

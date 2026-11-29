@@ -15,6 +15,10 @@ async function fixture(browser,mode,options={}) {
   window.unsafeWindow=window;
   window.store=JSON.parse(localStorage.getItem('fixture:gm')||'{}');
   if(options.collapsed && !store['alerts:global:v1'])store['alerts:global:v1']={collapsed:true};
+  for(const [id,option] of Object.entries(options.autoModes || {})) {
+   const key='alerts:exhaustion:mode:'+location.host+':'+id;
+   if(!Object.hasOwn(store,key))store[key]=option;
+  }
   window.GM_getValue=(key,fallback)=>store[key]??fallback;
   window.GM_setValue=(key,value)=>{store[key]=value;localStorage.setItem('fixture:gm',JSON.stringify(store));};
   window.test={requests:[],parsed:[],battle:!!options.battle,response:options.response||'available',hold:!!options.hold,callbacks:[],timers:new Map(),now:Date.now()};
@@ -31,7 +35,7 @@ async function fixture(browser,mode,options={}) {
   window._g=(query,callback)=>{
    test.requests.push(query);
    const respond=()=>{
-    const skills=query.startsWith('clan&a=skills_use')?{quest_bonuses_use:{timeTickets:1}}:
+    const skills=query.startsWith('clan&a=skills_use')?{quest_bonuses_use:{timeTickets:options.useFailure?0:1}}:
      {quest_bonuses:{timeTickets:{lvl:test.response==='unavailable'?0:1}},quest_bonuses_use:test.response==='used'?{timeTickets:1}:{}};
     const packet={clan_skills:skills,otherData:'keep'};
     if(!options.callbackOnly)test.packet(options.stringResponse?JSON.stringify(packet):packet,'request-context');
@@ -155,6 +159,98 @@ async function fixture(browser,mode,options={}) {
    await f.close();
   }
  }
- console.log('PASS: '+checks+' Forget Me Not integration assertions on NI/SI');
+ for(const mode of ['NI','SI']) {
+  for(const option of [1,2]) {
+   const f=await fixture(browser,mode,{autoModes:{1:option}}),p=f.page;
+   await p.waitForFunction(()=>test.requests.length===2);
+   eq(await p.evaluate(()=>test.requests),['clan&a=skills_show','clan&a=skills_use&name=timeTickets&opt='+option],mode+' automatic direction '+option);
+   eq(await f.dialog.count(),0,mode+' automatic mode needs no prompt');
+   eq(await f.panel.locator('[data-reminder-option="'+option+'"]').isChecked(),true,mode+' chosen automatic mode is shown');
+   eq(await f.panel.locator('[data-reminder-option="'+(3-option)+'"]').isChecked(),false,mode+' other mode is not selected');
+   eq(await p.evaluate(()=>store['alerts:forget-me-not:last:fixture.margonem.pl:1']===test.now),true,mode+' automatic success starts cooldown');
+   await p.reload();await f.setup();await f.install();
+   eq(await f.panel.locator('[data-reminder-option="'+option+'"]').isChecked(),true,mode+' automatic choice survives reload');
+   eq(await p.evaluate(()=>test.requests.length),0,mode+' reload respects cooldown');
+   await f.close();
+  }
+  {
+   const f=await fixture(browser,mode),p=f.page;
+   await f.dialog.waitFor();
+   eq(await f.panel.locator('.name').textContent(),'Alerty+',mode+' new addon title');
+   eq(await f.panel.locator('.module').allTextContents(),['Level Up','Status','No More','Wyczerpanie'],mode+' simplified module names');
+   await f.panel.locator('[data-reminder-option="1"]').check();
+   await p.waitForFunction(()=>test.requests.some(query=>query.endsWith('&opt=1')));
+   eq(await f.dialog.count(),0,mode+' selecting automation closes old prompt');
+   eq(await p.evaluate(()=>store['alerts:exhaustion:mode:fixture.margonem.pl:1']),1,mode+' first character choice saved');
+   await p.evaluate(()=>test.hero.id=2);await f.dialog.waitFor();
+   eq(await f.panel.locator('[data-reminder-option="1"]').isChecked(),false,mode+' new character does not inherit automation');
+   await f.panel.locator('[data-reminder-option="2"]').check();
+   await p.waitForFunction(()=>test.requests.some(query=>query.endsWith('&opt=2')));
+   eq(await p.evaluate(()=>[store['alerts:exhaustion:mode:fixture.margonem.pl:1'],store['alerts:exhaustion:mode:fixture.margonem.pl:2']]),[1,2],mode+' two characters keep different choices');
+   await p.evaluate(()=>test.hero.id=1);
+   await p.waitForFunction(()=>document.getElementById('gogatki-alerts').shadowRoot.querySelector('[data-reminder-option="1"]').checked);
+   eq(await f.panel.locator('[data-reminder-option="2"]').isChecked(),false,mode+' switching back restores only first choice');
+   const count=await p.evaluate(()=>test.requests.length);
+   await f.panel.locator('[data-reminder-option="2"]').check();
+   eq(await f.panel.locator('[data-reminder-option="1"]').isChecked(),false,mode+' choices are mutually exclusive');
+   eq(await p.evaluate(()=>store['alerts:exhaustion:mode:fixture.margonem.pl:2']),2,mode+' changing first character leaves second unchanged');
+   eq(await p.evaluate(()=>test.requests.length),count,mode+' changing direction does not bypass used cooldown');
+   await f.panel.locator('[data-reminder-option="2"]').uncheck();
+   eq(await p.evaluate(()=>store['alerts:exhaustion:mode:fixture.margonem.pl:1']),0,mode+' no selection restores manual prompt mode');
+   await p.reload();await f.setup();await f.install();
+   eq(await f.panel.locator('[data-reminder-option="1"]').isChecked(),false,mode+' manual choice survives reload');
+   eq(await f.panel.locator('[data-reminder-option="2"]').isChecked(),false,mode+' manual choice has no checked automatic direction');
+   await f.close();
+  }
+  for(const response of ['unavailable','used']) {
+   const f=await fixture(browser,mode,{response,autoModes:{1:2}});
+   eq(await f.page.evaluate(()=>test.requests),['clan&a=skills_show'],mode+' automation skips '+response+' clan skill');
+   eq(await f.dialog.count(),0,mode+' automation unavailable without prompt');
+   eq(await f.page.evaluate(()=>Object.hasOwn(store,'alerts:forget-me-not:last:fixture.margonem.pl:1')),false,mode+' unavailable skill does not start cooldown');
+   await f.close();
+  }
+  {
+   const f=await fixture(browser,mode,{noClan:true,autoModes:{1:1}});
+   eq(await f.page.evaluate(()=>test.requests.length),0,mode+' automatic choice without clan sends nothing');
+   await f.close();
+  }
+  {
+   const f=await fixture(browser,mode,{battle:true,autoModes:{1:2}}),p=f.page;
+   eq(await p.evaluate(()=>test.requests.length),0,mode+' automation waits for battle');
+   await p.evaluate(()=>test.battle=false);
+   await p.waitForFunction(()=>test.requests.length===2);
+   eq(await p.evaluate(()=>test.requests[1]),'clan&a=skills_use&name=timeTickets&opt=2',mode+' automatic decrease after battle');
+   eq(await f.dialog.count(),0,mode+' no prompt after battle in automatic mode');
+   await f.close();
+  }
+  {
+   const f=await fixture(browser,mode,{useFailure:true,autoModes:{1:1}}),p=f.page;
+   await p.waitForFunction(()=>test.requests.length===2);
+   eq(await p.evaluate(()=>Object.hasOwn(store,'alerts:forget-me-not:last:fixture.margonem.pl:1')),false,mode+' unconfirmed operation does not start cooldown');
+   assert.match(await f.panel.locator('.reminder-status').textContent(),/nie potwierdziła/);checks++;
+   await f.close();
+  }
+  {
+   const f=await fixture(browser,mode,{hold:true,autoModes:{1:1}}),p=f.page;
+   await f.panel.locator('[data-reminder-option="2"]').check();
+   await p.waitForFunction(()=>test.callbacks.length===2);
+   await p.evaluate(()=>{test.hold=false;test.callbacks[1]();});
+   await p.waitForFunction(()=>test.requests.some(query=>query.endsWith('&opt=2')));
+   eq(await p.evaluate(()=>test.requests.some(query=>query.endsWith('&opt=1'))),false,mode+' changing mode cancels pending old direction');
+   const count=await p.evaluate(()=>test.requests.length);
+   await p.evaluate(()=>test.callbacks[0]());
+   eq(await p.evaluate(()=>test.requests.length),count,mode+' old response cannot repeat automatic use');
+   await f.close();
+  }
+  {
+   const f=await fixture(browser,mode,{hold:true,autoModes:{1:1,2:2}}),p=f.page;
+   await p.evaluate(()=>{test.hero.id=2;test.hold=false;test.callbacks[0]();});
+   await p.waitForFunction(()=>test.requests.some(query=>query.endsWith('&opt=2')));
+   eq(await p.evaluate(()=>test.requests.some(query=>query.endsWith('&opt=1'))),false,mode+' character change cancels old automatic action');
+   eq(await p.evaluate(()=>Object.hasOwn(store,'alerts:forget-me-not:last:fixture.margonem.pl:1')),false,mode+' old character cooldown is untouched');
+   await f.close();
+  }
+ }
+ console.log('PASS: '+checks+' exhaustion integration assertions on NI/SI');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

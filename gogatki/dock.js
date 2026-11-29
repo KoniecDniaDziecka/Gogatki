@@ -8,7 +8,7 @@
             {id:'gogatki-blogo-plus', name:'Błogo+', control:'.gear', shadow:true, clickToOpen:true, icon:'blessing'},
             {id:'gogatki-kupiec-plus', name:'Kupiec+', control:'.gear', shadow:true, clickToOpen:true, icon:'coins'},
             {id:'gogatki-item-tips', name:'Koszty ulepszeń', control:'.gear', shadow:true, clickToOpen:true},
-            {id:'gogatki-alerts', name:'Alerts', control:'.gear', shadow:true, clickToOpen:true, icon:'bell'},
+            {id:'gogatki-alerts', name:'Alerty+', control:'.gear', shadow:true, clickToOpen:true, icon:'bell'},
             {id:'gogatki-proximity-build', name:'Zestaw pod przeciwnika', control:'.gear', shadow:true, click:true, activeControl:true, activeEvent:'gogatki:toggle-active'},
             {id:'gogatki-mapa-plus', name:'Mapa+', control:'.open-map', click:true, icon:'map'},
             {id:'kamyki-overlay', name:'Kamyki', control:'button', activeControl:true, toggleOnly:true, toggleOnClick:true, icon:'pyramid'},
