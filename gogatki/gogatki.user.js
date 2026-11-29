@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gogatki — panel dodatków
 // @namespace    gogatek.local
-// @version      0.9.11
+// @version      0.9.12
 // @description  Wspólny panel i przełączniki dodatków do Margonem.
 // @match        https://*.margonem.pl/*
 // @match        https://*.margonem.com/*
@@ -501,16 +501,24 @@ const fallbackCatalogue = {"schemaVersion":1,"modules":[{"id":"ulepa","name":"Ul
             const layout = storage.get(manager.getPathToHotWidgetVersion());
             return layout && typeof layout === 'object' && !Array.isArray(layout) ? layout : {};
         }
-        function nativePositionKey(manager) {
+        const nativePositionStorageKey = 'gogatki:native-launcher:position:global:v1';
+        function nativePositionScope(manager) {
             const character = window.Engine?.hero?.d?.id;
             const path = typeof manager.getPathToHotWidgetVersion === 'function' ? manager.getPathToHotWidgetVersion() : null;
-            return 'gogatki:native-launcher:position:v1:' + location.hostname + ':' + character + ':' + JSON.stringify(path ?? 'default');
+            return location.hostname + ':' + character + ':' + JSON.stringify(path ?? 'default');
         }
         function preferredPosition(manager, layout) {
-            let saved;
-            try { saved = GM_getValue(nativePositionKey(manager), null); } catch {}
-            // The game's server layout may omit custom widgets or retain their old slot.
-            return validPosition(saved) ? saved : layout[widgetKey];
+            let global, legacy;
+            try { global = GM_getValue(nativePositionStorageKey, null); } catch {}
+            if (validPosition(global)) return global;
+            // Migrate once from the current character; later characters use the shared value.
+            const legacyKey = 'gogatki:native-launcher:position:v1:' + nativePositionScope(manager);
+            try { legacy = GM_getValue(legacyKey, null); } catch {}
+            const selected = validPosition(legacy) ? legacy : layout[widgetKey];
+            if (validPosition(selected)) {
+                try { GM_setValue(nativePositionStorageKey, [selected[0],selected[1]]); } catch {}
+            }
+            return selected;
         }
         function tilePosition(tile) {
             if (tile === pointerTile || tile.closest('.ui-draggable-dragging,.ui-sortable-helper,.pointer-draggable-dragging,.pointer-dragging')) return null;
@@ -543,15 +551,18 @@ const fallbackCatalogue = {"schemaVersion":1,"modules":[{"id":"ulepa","name":"Ul
             return validPosition(position) ? position : null;
         }
         function rememberPosition(tile) {
-            if (!registration || nativeLoading() || nativePositionKey(registration.manager) !== registration.positionKey) return;
+            if (!registration || nativeLoading() || nativePositionScope(registration.manager) !== registration.scope) return;
             const position = tilePosition(tile);
             // An unrecognized/transient node must never overwrite the user's saved slot.
             if (!validPosition(position)) return;
+            // Automatic fallback on one character must not move every other character's tile.
+            if (registration.fallbackPosition && position[0] === registration.fallbackPosition[0] && position[1] === registration.fallbackPosition[1]) return;
+            registration.fallbackPosition = null;
             const saved = [position[0],position[1]];
             const signature = JSON.stringify(saved);
             if (signature === registration.rememberedSignature) return;
             try {
-                GM_setValue(registration.positionKey, saved);
+                GM_setValue(nativePositionStorageKey, saved);
                 registration.rememberedSignature = signature;
             } catch (error) {
                 status('Nie udało się zapisać pozycji kafelka Gogatki.');
@@ -584,7 +595,10 @@ const fallbackCatalogue = {"schemaVersion":1,"modules":[{"id":"ulepa","name":"Ul
         }
         function createWidget(manager, set, position, savedSignature = null) {
             const definition = {keyName:widgetKey,txt:'Gogatki',default:true,index:position[0],pos:position[1],alwaysExist:true,type:'blue',clb:toggle};
-            set[widgetKey] = definition; registration = {manager,set,definition,missingSince:Date.now(),savedSignature,positionKey:nativePositionKey(manager),rememberedSignature:null};
+            let preferred;
+            try { preferred = GM_getValue(nativePositionStorageKey, null); } catch {}
+            const fallbackPosition = validPosition(preferred) && (position[0] !== preferred[0] || position[1] !== preferred[1]) ? [...position] : null;
+            set[widgetKey] = definition; registration = {manager,set,definition,missingSince:Date.now(),savedSignature,scope:nativePositionScope(manager),rememberedSignature:null,fallbackPosition};
             const withoutSlot = [];
             manager.createOneWidget(widgetKey, {[widgetKey]:[...position]}, true, withoutSlot);
             if (withoutSlot.includes(widgetKey)) { unregister(); return false; }
@@ -765,14 +779,14 @@ const fallbackCatalogue = {"schemaVersion":1,"modules":[{"id":"ulepa","name":"Ul
                     status(); return;
                 }
                 nativeSession = true;
-                const scope = nativePositionKey(manager);
+                const scope = nativePositionScope(manager);
                 if (layoutScope !== scope) { layoutScope = scope; rejectedSavedPosition = null; }
                 const set = manager.getDefaultWidgetSet();
                 if (!set || typeof set !== 'object' || Array.isArray(set)) {
                     if (active) { holdNative(); if (awaitingNativeStartup()) return; }
                     unregister(); if (!awaitingNativeStartup()) float(); return;
                 }
-                if (!registration || registration.manager !== manager || registration.set !== set || registration.positionKey !== scope || set[widgetKey] !== registration.definition) {
+                if (!registration || registration.manager !== manager || registration.set !== set || registration.scope !== scope || set[widgetKey] !== registration.definition) {
                     unregister();
                 }
                 if (registration) {
