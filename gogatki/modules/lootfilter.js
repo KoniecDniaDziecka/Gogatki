@@ -1,5 +1,5 @@
-// Lootfilter 1.1.1 — LPM: okno, PPM: działanie filtrów.
-GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry łupu i Lega info na czat klanowy",start() {
+// Lootfilter 1.2.0 — LPM: okno, PPM: działanie filtrów.
+GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry łupu, szansa na łup i Lega info na czat klanowy",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
     if (gogatkiRoot && !gogatkiRoot.getElementById('gogatki-anty-x-checkboxes')) {
@@ -30,7 +30,7 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
         heroic: 'all', legendary: 'all', ammo: 'all', neutral: true, rune: true, gold: true,
         teleport: true, talisman: true, key: true, bag: true, minPrice: '', minHealing: '',
         groupLegendary: false, negation: false, whiteList: [], blackList: [], customLogic: '',
-        left: 24, right: null, top: 200, settingsOpen: false });
+        lootChance: { enabled: true }, left: 24, right: null, top: 200, settingsOpen: false });
     // Lega info — wiadomości klanowe na podstawie I Am Legend (Maddonz, Barlag).
     function legaInfoDefaults() { return {enabled:true,clanMessageTemplate:'${id}'}; }
     function normalizeLegaInfoConfig(saved) {
@@ -181,7 +181,182 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
             }
         }
     }
-    function hookParser(owner, name, onLoot, onLegend) {
+    // Estimate adapted from Dark-Sad's lootChance: other matching professions
+    // are assumed to select "must". Their actual choices are not sent to us.
+    function lootChanceRows(players, me, reqp, decision) {
+        const fits = prof => !reqp || (!!prof && reqp.includes(prof));
+        const rows = players.map(player => {
+            let choice = player.id === me ? decision : (reqp && fits(player.prof) ? 'must' : 'want');
+            if (choice === 'must' && (!reqp || (player.prof && !fits(player.prof)))) choice = 'want';
+            return { ...player, choice, pct: 0 };
+        });
+        const must = rows.filter(row => row.choice === 'must');
+        const pool = must.length ? must : rows.filter(row => row.choice === 'want');
+        for (const row of pool) row.pct = 100 / pool.length;
+        return rows;
+    }
+    function createLootChance(page, settings) {
+        const doc = page.document, items = new Map(), badges = new Map();
+        let warriors = {}, packetParty = null, frozen = null, signature = '', timer = null, frame = null, disposed = false, tip = null, tipFor = null;
+        const hero = () => page.Engine?.hero?.d || page.hero || {};
+        const fmt = value => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 }).format(value) + '%';
+        const color = pct => pct >= 50 ? '#5be38a' : pct >= 20 ? '#ffd84d' : pct > 0 ? '#ff6b6b' : '#b1c0cb';
+        const entries = value => value instanceof page.Map ? [...value.entries()] : Object.entries(value || {});
+        function members(source) {
+            return entries(source).map(([key, member]) => {
+                const d = member?.d || member || {}, id = Number(d.id ?? key);
+                return { id, nick: String(d.nick || d.name || warriors[id]?.nick || ''), prof: String(d.prof || warriors[id]?.prof || ''), lvl: d.lvl };
+            }).filter(member => member.id > 0);
+        }
+        function participants() {
+            const h = hero(), me = Number(h.id), team = warriors[me]?.team;
+            let list = team === undefined ? [] : Object.values(warriors).filter(w => w.id > 0 && w.team === team);
+            if (!list.length) {
+                const party = page.Engine?.party;
+                const live = typeof party?.getMembers === 'function' ? party.getMembers() : party?.members || party?.d?.members;
+                list = members(live ?? packetParty ?? page.g?.party);
+            }
+            const unique = new Map(list.map(player => [player.id, { ...player }]));
+            if (me > 0) unique.set(me, { ...unique.get(me), id: me, nick: String(h.nick || unique.get(me)?.nick || 'Ty'), prof: String(h.prof || unique.get(me)?.prof || ''), lvl: h.lvl });
+            return [...unique.values()];
+        }
+        function itemData(id) {
+            if (items.has(id)) return items.get(id);
+            const raw = page.Engine?.items?.getItemById?.(id) || page.g?.item?.[id];
+            return raw ? normalize(raw.d || raw, id) : null;
+        }
+        function itemId(wrapper) {
+            const item = wrapper.querySelector('.item, .itemHighlighter, [data-item-id]');
+            const value = wrapper.getAttribute('loot-id') || wrapper.getAttribute('data-item-id') || item?.getAttribute('data-item-id') ||
+                [...(item?.classList || [])].find(value => /^item-id-\d+$/.test(value))?.slice(8) ||
+                /^(?:item|lootitem)(\d+)$/.exec(item?.id || wrapper.id)?.[1];
+            return value ? String(value) : '';
+        }
+        function readDecision(wrapper, id) {
+            const state = String(wrapper.getAttribute('data-state') || '').toLowerCase();
+            const text = (wrapper.querySelector('.text-info')?.textContent || '').toLowerCase();
+            if (/not|^no$/.test(state) || /nie chc/.test(text)) return 'not';
+            if (/must|very|need/.test(state) || /bardzo/.test(text)) return 'must';
+            if (/want/.test(state) || /chc/.test(text)) return 'want';
+            for (const choice of ['not', 'must', 'want']) if ((page.g?.loots?.[choice] || []).some(value => String(value) === id)) return choice;
+            return 'want';
+        }
+        function hideTip() { if (tip) tip.host.hidden = true; tipFor = null; }
+        function showTip(entry) {
+            if (!entry.info) return;
+            if (!tip) {
+                const host = doc.createElement('div'); host.dataset.gogatkiLootChanceTip = ''; host.hidden = true;
+                host.style.cssText = 'position:fixed;z-index:2147483647;width:260px;max-width:calc(100vw - 12px)';
+                const root = host.attachShadow({ mode: 'open' });
+                root.innerHTML = `<style>:host{all:initial;display:block;font:12px/1.4 Arial,sans-serif;color:#c7d0d9}:host([hidden]){display:none!important}*{box-sizing:border-box;font:inherit;text-shadow:none}.box{padding:8px;background:#171b20;border:1px solid #668298;border-radius:4px;max-height:calc(100vh - 12px);overflow:auto}.name{color:#12c9bd;font-weight:bold;margin-bottom:6px}.row{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid #252b31}.row span{overflow-wrap:anywhere}small{display:block;font-size:11px;color:#b1c0cb;margin-top:6px}</style><div class="box" role="tooltip"><div class="name"></div><div class="rows"></div><small></small></div>`;
+                doc.body.append(host); tip = { host, root };
+                host.addEventListener('mouseleave', event => { if (!tipFor?.host.contains(event.relatedTarget)) hideTip(); });
+            }
+            tipFor = entry; tip.host.hidden = false;
+            const { rows, owner, name } = entry.info;
+            tip.root.querySelector('.name').textContent = name || 'Szansa na łup';
+            const list = tip.root.querySelector('.rows'); list.replaceChildren();
+            if (owner) list.textContent = owner.id ? `Łup przypisany: ${owner.mine ? 'Ty' : owner.nick || '#' + owner.id}. Bez losowania.` : 'Łup z kolosa — bez losowania. Brak danych właściciela.';
+            else for (const row of [...rows].sort((a, b) => b.pct - a.pct)) {
+                const line = doc.createElement('div'), nick = doc.createElement('span'), pct = doc.createElement('b');
+                line.className = 'row'; nick.textContent = `${row.nick || '#' + row.id}${row.id === Number(hero().id) ? ' (Ty)' : ''}${row.prof ? ' · ' + row.prof : ''}`;
+                const choice = row.choice === 'must' ? 'Chcę bardzo' : row.choice === 'not' ? 'Nie chcę' : 'Chcę';
+                nick.textContent += ` · ${choice}${row.id === Number(hero().id) ? '' : '*'}`;
+                pct.textContent = fmt(row.pct); pct.style.color = color(row.pct); line.append(nick, pct); list.append(line);
+            }
+            tip.root.querySelector('small').textContent = owner ? '' : '* Szacunek: decyzje innych są nieznane. Pasująca profesja: „Chcę bardzo”, pozostałe: „Chcę”.';
+            const r = entry.host.getBoundingClientRect();
+            tip.host.style.left = Math.max(6, Math.min(page.innerWidth - tip.host.offsetWidth - 6, r.left + r.width / 2 - tip.host.offsetWidth / 2)) + 'px';
+            tip.host.style.top = Math.max(6, Math.min(page.innerHeight - tip.host.offsetHeight - 6, r.top > tip.host.offsetHeight + 8 ? r.top - tip.host.offsetHeight - 8 : r.bottom + 8)) + 'px';
+        }
+        function removeBadge(wrapper, entry) {
+            if (tipFor === entry) hideTip();
+            entry.host.remove();
+            if (entry.changedPosition && entry.slot.style.position === 'relative') {
+                if (entry.position.value) entry.slot.style.setProperty('position', entry.position.value, entry.position.priority);
+                else entry.slot.style.removeProperty('position');
+            }
+            badges.delete(wrapper);
+        }
+        function clear() { for (const [wrapper, entry] of badges) removeBadge(wrapper, entry); hideTip(); }
+        function render() {
+            if (disposed || !settings().enabled) { clear(); return; }
+            const visible = node => node.isConnected && node.getClientRects().length && page.getComputedStyle(node).visibility !== 'hidden';
+            const wrappers = [...new Set([...doc.querySelectorAll('.loot-wnd .loot-item-wrapper, .loot-window .loot-item-wrapper, #loots .loot-wrapper, #loots .loot-item-wrapper, #loots [id^="item"]')]
+                .map(node => node.closest('.loot-item-wrapper, .loot-wrapper') || node))].filter(visible);
+            if (!wrappers.length) { frozen = null; clear(); return; }
+            const current = participants();
+            if (!frozen || current.length > frozen.length) frozen = current;
+            const seen = new Set();
+            for (const wrapper of wrappers) {
+                const id = itemId(wrapper), item = id && itemData(id);
+                if (!item || !frozen.length) continue;
+                const decision = readDecision(wrapper, id), rows = lootChanceRows(frozen, Number(hero().id), String(item._cachedStats.reqp || ''), decision);
+                const owner = item.loc === 'k' ? { id: Number(item.own) || 0, mine: Number(item.own) === Number(hero().id), nick: frozen.find(p => p.id === Number(item.own))?.nick } : null;
+                const pct = owner ? (owner.mine ? 100 : 0) : rows.find(row => row.id === Number(hero().id))?.pct || 0;
+                seen.add(wrapper);
+                let entry = badges.get(wrapper);
+                if (!entry) {
+                    const slot = wrapper.querySelector('.item, .itemHighlighter')?.parentElement || wrapper;
+                    const position = { value: slot.style.getPropertyValue('position'), priority: slot.style.getPropertyPriority('position') };
+                    const host = doc.createElement('span'); host.dataset.gogatkiLootChance = id;
+                    host.style.cssText = 'position:absolute;left:50%;top:-14px;transform:translateX(-50%);z-index:50;';
+                    const root = host.attachShadow({ mode: 'open' });
+                    root.innerHTML = `<style>:host{all:initial;display:block}button{all:initial;box-sizing:border-box;display:block;white-space:nowrap;cursor:help;color:var(--chance-color,#b1c0cb);background:#171b20;border:1px solid #668298;border-radius:3px;padding:0 4px;font:11px/15px Arial,sans-serif;text-shadow:none}button:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}</style><button type="button"></button>`;
+                    entry = { host, button: root.querySelector('button'), slot, position, changedPosition: page.getComputedStyle(slot).position === 'static' };
+                    if (entry.changedPosition) slot.style.position = 'relative';
+                    slot.append(host); badges.set(wrapper, entry);
+                    host.addEventListener('mouseenter', () => showTip(entry)); host.addEventListener('focusin', () => showTip(entry));
+                    host.addEventListener('mouseleave', event => { if (!tip?.host.contains(event.relatedTarget)) hideTip(); });
+                    host.addEventListener('focusout', () => hideTip());
+                    for (const type of ['pointerdown', 'mousedown', 'click', 'contextmenu']) host.addEventListener(type, event => { event.stopPropagation(); if (type === 'click' || type === 'contextmenu') event.preventDefault(); });
+                }
+                entry.host.dataset.gogatkiLootChance = id;
+                entry.info = { rows, owner, name: String(item.name || '') };
+                entry.button.textContent = owner ? (owner.id ? fmt(pct) : '—') : '≈' + fmt(pct);
+                entry.button.setAttribute('aria-label', owner ? (owner.id ? `Łup przypisany: ${fmt(pct)}` : 'Łup przypisany — brak danych właściciela') : `Szacowana szansa na łup: ${fmt(pct)}`);
+                entry.host.style.setProperty('--chance-color', color(pct));
+                if (tipFor === entry) showTip(entry);
+            }
+            for (const [wrapper, entry] of badges) if (!seen.has(wrapper)) removeBadge(wrapper, entry);
+        }
+        function schedule() { if (!disposed && settings().enabled && frame === null) frame = page.requestAnimationFrame(() => { frame = null; render(); }); }
+        function feed(data) {
+            if (data.f) {
+                if (data.f.init) warriors = {};
+                for (const [key, raw] of Object.entries(data.f.w || {})) {
+                    const id = Number(raw.id ?? key), prev = warriors[id] || {};
+                    warriors[id] = { ...prev, id, team: raw.team ?? prev.team, prof: raw.prof ?? prev.prof, nick: raw.nick ?? raw.name ?? prev.nick, lvl: raw.lvl ?? prev.lvl };
+                }
+            }
+            if ('party' in data) {
+                if (!data.party || !Object.keys(data.party).length) packetParty = {};
+                else if (data.party.members) packetParty = data.party.members;
+            }
+            if (data.loot?.init) {
+                const key = String(data.loot.id ?? data.loot.endTs ?? '') + ':' + Object.values(data.item || {}).filter(i => ['l', 'k'].includes(i.loc)).map(i => i.id).sort().join(',');
+                if (key !== signature) { signature = key; frozen = null; items.clear(); }
+            }
+            for (const [id, item] of Object.entries(data.item || {})) {
+                if (item.del || (item.loc && !['l', 'k'].includes(item.loc))) items.delete(id);
+                else if (['l', 'k'].includes(item.loc) || items.has(id)) {
+                    const prev = items.get(id);
+                    items.set(id, { ...prev, ...item, _cachedStats: { ...prev?._cachedStats, ...item._cachedStats } });
+                }
+            }
+            schedule();
+        }
+        function change() {
+            page.clearInterval(timer); timer = null;
+            if (frame !== null) { page.cancelAnimationFrame(frame); frame = null; }
+            if (!disposed && settings().enabled) { render(); timer = page.setInterval(render, 200); }
+            else clear();
+        }
+        function destroy() { if (disposed) return; disposed = true; change(); tip?.host.remove(); items.clear(); }
+        change();
+        return { feed, change, destroy };
+    }
+    function hookParser(owner, name, onLoot, onLegend, onPacket) {
         const original = owner[name];
         if (typeof original !== 'function') return false;
         owner[name] = function (...args) {
@@ -194,21 +369,28 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
                 .map(([id, item]) => normalize(item, id)) : [];
             const event = loot?.init ? { loot: { ...loot }, items: allItems, ev: data.ev } : null;
             const snapshot = loot?.source === 'fight' ? allItems.filter(item => item.loc === 'l') : [];
+            const chancePacket = onPacket && data && typeof data === 'object' ? {
+                ...(data.f && {f:{init:data.f.init,w:Object.fromEntries(Object.entries(data.f.w || {}).map(([id,w])=>[id,{...w}]))}}),
+                ...('party' in data && {party:data.party && {...data.party,...(data.party.members && {members:Object.fromEntries(Object.entries(data.party.members).map(([id,m])=>[id,{...m,...(m?.d && {d:{...m.d}})}]))})}}),
+                ...(loot && {loot:{...loot}}),
+                ...(data.item && {item:Object.fromEntries(Object.entries(data.item).filter(([,item])=>item && typeof item==='object').map(([id,item])=>[id,normalize(item,id)]))})
+            } : null;
             const result = original.apply(this, args);
+            if (chancePacket) try { onPacket(chancePacket); } catch (error) { console.error('[Lootfilter · Szansa na łup]', error); }
             if (event && onLegend) try { onLegend(event); } catch (error) { console.error('[Lootfilter · Lega info]', error); }
             if (snapshot.length) onLoot(snapshot, event);
             return result;
         };
         return true;
     }
-    const core = { defaults, normalize, decision, plan, freeSlots, applyPlan, hookParser };
+    const core = { defaults, normalize, decision, plan, freeSlots, applyPlan, hookParser, lootChanceRows };
     if (typeof module === 'object' && module.exports) { module.exports = core; return; }
     const game = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     if (window.top !== window.self || game.__lootFilterStandalone) return;
     game.__lootFilterStandalone = true;
     const hero = () => game.Engine?.hero?.d || game.hero;
     const storageKey = 'loot-filter-settings-v1';
-    let config, panel, status, notifier, stopped = false, latest = [], generation = 0;
+    let config, panel, status, notifier, chance, stopped = false, latest = [], generation = 0;
     let lastIds = new Set();
     const context = () => ({ prof: hero()?.prof || '',
         party: game.Engine ? !!game.Engine.party?.getMembers?.()?.size : !!Object.keys(game.g?.party || {}).length,
@@ -266,6 +448,7 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
         let legacyLegend = config.legendNotification;
         if (!legacyLegend) { try { legacyLegend = JSON.parse(game.localStorage.getItem('maddonz-extracted:i-am-legend:v1')); } catch {} }
         config.legendNotification = normalizeLegaInfoConfig(legacyLegend);
+        config.lootChance = { enabled: typeof saved?.lootChance?.enabled === 'boolean' ? saved.lootChance.enabled : true };
         save();
         panel = document.createElement('section'); panel.id = 'standalone-loot-filter';
         panel.innerHTML = `<header><span data-name title="Lootfilter">LootFilter</span><button type="button" data-settings title="Ustawienia" aria-label="Ustawienia Lootfiltera"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3 2 4h4l2-4H8ZM8 8h8M9 8c-2 3-5 5-5 9a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4c0-4-3-6-5-9"/><circle cx="12" cy="15.5" r="2.5"/></svg></button></header>
@@ -273,7 +456,8 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
             <label>Minimalna cena <input type="number" min="0" data-minPrice placeholder="Bez progu"></label>
             <label>Minimalne leczenie <input type="number" min="0" data-minHealing placeholder="Bez progu"></label>
             <label>Autozatwierdzanie <select data-autoAccept><option value="off">Wyłączone</option><option value="solo">Tylko solo</option><option value="grp">Tylko grupa</option><option value="always">Zawsze</option></select></label>
-            <small>Przy legendzie lub braku miejsca łup czeka na ręczne zatwierdzenie.</small><div data-legend-settings></div>
+            <small>Przy legendzie lub braku miejsca łup czeka na ręczne zatwierdzenie.</small>
+            <label><input type="checkbox" data-loot-chance> Szansa na łup</label><small>Szacowany procent nad przedmiotem. Najedź na niego po szczegóły.</small><div data-legend-settings></div>
             <label>Zawsze zbieraj (fragment nazwy, jeden na wiersz)<textarea data-whiteList rows="3"></textarea></label>
             <label>Nigdy nie zbieraj (fragment nazwy, jeden na wiersz)<textarea data-blackList rows="3"></textarea></label>
             <details><summary>Zaawansowane</summary><label>Kod reguły JavaScript<textarea data-customLogic rows="4" placeholder="return stats.rarity === 'unique' ? 'want' : null;"></textarea></label><small>Dostępne: item, stats, items. Zwróć 'want', 'not' albo null.</small></details>
@@ -287,6 +471,9 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
         document.head.append(style); document.body.append(panel);
         status = panel.querySelector('[data-status]');
         notifier = createLegaInfo(game, () => config.legendNotification, say);
+        chance = createLootChance(game, () => config.lootChance);
+        const chanceInput = panel.querySelector('[data-loot-chance]'); chanceInput.checked = config.lootChance.enabled;
+        chanceInput.addEventListener('change', () => { config.lootChance.enabled = chanceInput.checked; save(); chance.change(); });
         mountLegaInfoSettings(panel.querySelector('[data-legend-settings]'), () => config.legendNotification, save, notifier);
         const filters = [['common','Zwykłe'],['unique','Unikatowe'],['neutral','Neutralne'],['rune','Runy'],['gold','Złoto'],['teleport','Teleporty'],['talisman','Talizmany'],['key','Klucze'],['bag','Torby'],['groupLegendary','Tylko legenda w grupie'],['negation','Odwróć filtry']];
         for (const [field, title] of filters) {
@@ -390,12 +577,13 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry �
         header.onpointerup = header.onpointercancel = () => { if (drag) { drag = null; save(); } };
         window.addEventListener('resize', position); position();
         const originalParser = owner[parser];
-        hookParser(owner, parser, processLoot, event => { if (!stopped) notifier.process(event); });
+        hookParser(owner, parser, processLoot, event => { if (!stopped) notifier.process(event); }, packet => { if (!stopped) chance.feed(packet); });
         const installedParser = owner[parser];
         function cleanup(event) {
             if (event?.persisted || stopped) return;
             stopped = true; generation++;
             notifier.destroy();
+            chance.destroy();
             if (owner[parser] === installedParser) owner[parser] = originalParser;
             window.removeEventListener('resize', position);
             window.removeEventListener('pagehide', cleanup);
