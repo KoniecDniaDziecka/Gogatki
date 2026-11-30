@@ -6,7 +6,7 @@ const {webcrypto} = require('node:crypto');
 const source = fs.readFileSync(`${__dirname}/../gogatki/modules/gift.js`, 'utf8');
 const sandbox = {module:{exports:{}},crypto:webcrypto,structuredClone,AbortController,setInterval,clearInterval,setTimeout,clearTimeout};
 vm.runInNewContext(source.slice(source.indexOf('(() => {'), source.lastIndexOf('})();')+5), sandbox);
-const {BatchRunner,collectRewards,controller,normalizeChars,freePromotions,availableCalendarDay} = sandbox.module.exports;
+const {BatchRunner,collectRewards,controller,normalizeChars,freePromotions,availableCalendarDay,tabIdentity} = sandbox.module.exports;
 const now = Date.parse('2026-12-03T12:00:00Z');
 const start = Date.parse('2026-12-01T00:00:00+01:00')/1000;
 const chars = [{id:1,nick:'Pierwsza',world:'alpha',lvl:100},{id:2,nick:'Druga',world:'beta',lvl:25},{id:3,nick:'Mala',world:'beta',lvl:24}];
@@ -35,6 +35,25 @@ function fixture() {
  const make = (tabId='tab')=>new BatchRunner({store,adapter,tabId,now:()=>now});
  return {store,calls,opened,used,game,adapter,make,calendar,setCurrent:char=>{current={...char,account:'123'};},inactive:()=>{active=false;}};
 }
+
+test('identyfikator karty nie wymaga GM_getTab i przywraca wcześniejszą nazwę',()=>{
+ const win={name:'Margonem — gra'};
+ const identity=tabIdentity(win);
+ assert.equal(win.name,'Margonem — gra','no change before starting a queue');
+ identity.bind();identity.bind();
+ const reloaded={name:win.name};
+ const continued=tabIdentity(reloaded);
+ assert.equal(continued.id,identity.id,'same tab after another world loads');
+ continued.release();assert.equal(reloaded.name,'Margonem — gra');
+ identity.release();assert.equal(win.name,'Margonem — gra');
+});
+test('różne karty mają różne identyfikatory mimo wspólnego magazynu GM',()=>{
+ const first={name:''},second={name:''};
+ const a=tabIdentity(first),b=tabIdentity(second);
+ assert.notEqual(a.id,b.id);a.bind();b.bind();
+ assert.notEqual(first.name,second.name);
+ a.release();assert.equal(first.name,'');assert.notEqual(second.name,'');
+});
 
 test('zachowuje natywny format Gift: brak ceny, obiekt days i czas serwera',()=>{
  const f=fixture();
@@ -113,4 +132,36 @@ test('dotychczasowe ręczne odbieranie Gift nadal używa promotion_changed',asyn
  const offered=new Set(),view={busy(){},status(message){throw Error(message);},offer:kind=>offered.add(kind),remove:kind=>offered.delete(kind)};
  const api=controller(f.game,view);await api.check();assert.equal(offered.size,2);await api.acceptAll();assert.equal(offered.size,0);
  assert.equal(requests.filter(([query,key])=>query.startsWith('promotions&a=use')&&key==='promotion_changed').length,2);
+});
+test('po całej kolejce wraca na główną postać spoza wyboru i nic na niej nie odbiera',async()=>{
+ const f=fixture(), home={id:4,nick:'Glowna',world:'alpha',lvl:10};
+ await f.make().start(chars,{home,source:'auto',calendarEvent:'event:3'});
+ f.setCurrent(chars[1]);await f.make().drive();
+ assert.equal(f.store.get('run').running,true);
+ assert.equal(f.store.get('run').phase,'return');
+ assert.equal(f.store.get('run').source,'auto');
+ assert.deepEqual(f.calls.filter(call=>call[0]==='switch'),[['switch',2,'beta'],['switch',4,'alpha']]);
+ f.setCurrent(home);const count=f.calls.length;await f.make().drive();
+ assert.equal(f.calls.length,count);assert.equal(f.store.get('run').running,false);
+ assert.match(f.store.get('run').message,/Powrót: Glowna/);
+ assert.equal(f.store.get('run').results.length,2);
+});
+test('nie przelogowuje ponownie, jeśli ostatnia postać jest główną',async()=>{
+ const f=fixture();await f.make().start([chars[0]],{home:chars[0]});
+ assert.equal(f.calls.some(call=>call[0]==='switch'),false);
+ assert.equal(f.store.get('run').running,false);
+});
+test('Stop podczas powrotu nie wznawia kolejki po załadowaniu głównej postaci',async()=>{
+ const f=fixture();await f.make().start([chars[0]],{home:chars[1]});
+ assert.equal(f.store.get('run').phase,'return');
+ f.make().stop();f.setCurrent(chars[1]);const count=f.calls.length;await f.make().drive();assert.equal(f.calls.length,count);
+});
+test('wykrywanie nowej nagrody kalendarza odróżnia dni i ignoruje odebrane okienko',()=>{
+ const f=fixture(), view={busy(){},status(){},offer(){},remove(){}};
+ const api=controller(f.game,view);
+ const calendar=f.calendar();calendar.days[3]={isOpened:0};api.observeCalendar(calendar);
+ const first=api.calendarReward();assert.equal(first.day,3);
+ f.game.worldTime=()=>now/1000+86400;
+ assert.equal(api.calendarReward().day,4);assert.notEqual(first.key,api.calendarReward().key);
+ calendar.days[3].isOpened=1;api.observeCalendar(calendar);assert.equal(api.calendarReward(),null);
 });

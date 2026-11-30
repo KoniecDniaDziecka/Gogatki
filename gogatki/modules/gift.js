@@ -1,4 +1,4 @@
-// Gift 1.1.0 — odbiór nagród i kolejka postaci; opcje po PPM na kafelku.
+// Gift 1.2.0 — automatyczna kolejka nagród i powrót na główną postać; opcje po PPM.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -179,8 +179,13 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             try { return await collectRewards(game, { ...options, observeCalendar, observePromotions }); }
             finally { busy = false; view.busy(false); }
         }
+        function calendarReward() {
+            if (game.calendarActive?.() !== true) return null;
+            const day = availableCalendarDay(calendarState, game.worldTime());
+            return day === null ? null : {key:`${calendarState.start_ts}:${day}`, day};
+        }
         return { check, accept, acceptAll, observeCalendar, observePromotions, observeNotices,
-            invalidateNews, updateCalendarAvailability, pollRewards, collectBatch, isBusy: () => busy };
+            invalidateNews, updateCalendarAvailability, pollRewards, collectBatch, calendarReward, isBusy: () => busy };
     }
     function normalizeChars(data) {
         if (!Array.isArray(data) || !data.length) throw Error('API zwróciło pustą listę postaci. Spróbuj ponownie.');
@@ -247,6 +252,24 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
     const MIN_LEVEL = 25;
     const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
     const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
+    function tabIdentity(win) {
+        // A temporary tab-local marker survives navigation between Margonem worlds.
+        // It contains only a random ID; preserve the existing name and restore it afterwards.
+        const prefix = '\n__gogatki_gift_queue__=';
+        const existing = /\n__gogatki_gift_queue__=([a-zA-Z0-9-]+)$/.exec(String(win.name));
+        const id = existing?.[1] ?? uuid();
+        const suffix = prefix + id;
+        return { id,
+            bind() {
+                const name = String(win.name);
+                if (!name.endsWith(suffix)) win.name = name + suffix;
+            },
+            release() {
+                const name = String(win.name);
+                if (name.endsWith(suffix)) win.name = name.slice(0, -suffix.length);
+            }
+        };
+    }
     function warsawDate(time = Date.now()) {
         const parts = new Intl.DateTimeFormat('en-CA', {
             timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -303,7 +326,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             this.release();
         }
 
-        async start(queue) {
+        async start(queue, {home = null, source = 'manual', calendarEvent = null} = {}) {
             if (this.busy || this.state()?.running) throw new Error('Kolejka już działa. Użyj Stop, aby ją przerwać.');
             if (!queue.length) throw new Error('Zaznacz przynajmniej jedną postać.');
             queue = queue.filter(eligible);
@@ -313,7 +336,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             const ordered = [...queue].sort((a, b) => Number(b.id === current.id && b.world === current.world) - Number(a.id === current.id && a.world === current.world));
             this.save({
                 id: uuid(), tabId: this.tabId, account: current.account, date: warsawDate(this.now()),
-                queue: ordered, index: 0, results: [], running: true, phase: 'ready', message: 'Uruchamiam kolejkę…'
+                queue: ordered, home, source, calendarEvent, index: 0, results: [], running: true, phase: 'ready', message: 'Uruchamiam kolejkę…'
             });
             await this.drive(true);
         }
@@ -323,8 +346,9 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             let run = this.state();
             if (!run?.running || run.tabId !== this.tabId) return;
             const current = this.adapter.context();
-            const target = run.queue[run.index];
-            if (!target || (!allowNavigation && eligible(target) && (target.id !== current.id || target.world !== current.world))) return;
+            const target = run.phase === 'return' ? run.home : run.queue[run.index];
+            if (run.index < run.queue.length && !target) return;
+            if (!allowNavigation && target && (run.phase === 'return' || eligible(target)) && (target.id !== current.id || target.world !== current.world)) return;
             const lease = this.store.get('lease', null);
             if (lease && lease.pageId !== this.pageId && lease.until > this.now()) return;
             this.busy = true;
@@ -380,10 +404,19 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                     this.save(run);
                     allowNavigation = true;
                 }
-                this.guard(run);
+                const context = this.guard(run);
+                if (run.home && (run.home.id !== context.id || run.home.world !== context.world)) {
+                    run.phase = 'return';
+                    run.message = `Nagrody odebrane. Wracam na główną postać: ${run.home.nick} (${run.home.world})…`;
+                    this.save(run);
+                    this.guard(run);
+                    await this.adapter.switchCharacter(run.home, this.controller.signal);
+                    return;
+                }
                 run.running = false;
                 run.phase = 'done';
                 run.message = `Gotowe: ${run.results.filter(item => item.result === 'odebrano').length} okienek kalendarza, ${run.results.reduce((sum, item) => sum + (item.promotionsClaimed ?? 0), 0)} darmowych pakietów, ${run.results.length} sprawdzonych postaci.`;
+                if (run.home) run.message += ` Powrót: ${run.home.nick} (${run.home.world}).`;
                 this.save(run);
             } catch (error) {
                 const latest = this.state();
@@ -399,7 +432,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars }; return;
+        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars, tabIdentity }; return;
     }
     if (window.top !== window.self || window.__standaloneFreeGift) return;
     window.__standaloneFreeGift = true;
@@ -501,6 +534,9 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         const account = context().account;
         const prefix = `gogatki:gift:queue:v1:${suffix}:${account}:`;
         const store = { get:(name, fallback) => GM_getValue(prefix + name, fallback), set:(name, value) => GM_setValue(prefix + name, value) };
+        const settings = () => store.get('settings', {autoStart:false, homeKey:''});
+        const saveSettings = patch => store.set('settings', {...settings(), ...patch});
+        const identity = tabIdentity(window);
         let batch = null, initError = '', loading = false, tabId = '', lastStatus = '';
         let chars = store.get('chars', []), selected = new Set(store.get('selection', []));
         const key = char => `${char.world}:${char.id}`;
@@ -509,14 +545,15 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         const root = host.attachShadow({mode:'open'});
         root.innerHTML = `<style>
             :host([hidden]){display:none!important}*{box-sizing:border-box;text-shadow:none;-webkit-text-stroke:0}
-            section{background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif;max-height:calc(100dvh - 12px)}
+            section{background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif;max-height:var(--gift-options-height,calc(100dvh - 12px))}
             header{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:#252b31;color:#12c9bd;font-weight:bold}
-            main{padding:9px;overflow:auto;max-height:calc(100dvh - 42px)}button,input{font:inherit}
+            main{padding:9px;overflow:auto;max-height:calc(var(--gift-options-height,calc(100dvh - 12px)) - 30px)}button,input,select{font:inherit}
             button{padding:4px 7px;border:1px solid #6d879a;border-radius:3px;background:#38566c;color:#c7d0d9;cursor:pointer}
-            button:disabled,input:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
+            button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
             .close{border:0;background:transparent;color:#12c9bd;padding:2px;display:grid;place-items:center}.close svg{width:16px;height:16px}
             .hint,.count{font-size:11px;color:#b1c0cb;margin:5px 0}.actions,.tools{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0}
-            .search{width:100%;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px;margin:5px 0}
+            .search,select{width:100%;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px;margin:5px 0}
+            .preferences{border-top:1px solid #668298;padding-top:6px;margin-top:8px}.home-label{display:block}
             .list{max-height:200px;overflow:auto;overscroll-behavior:contain}.world{color:#12c9bd;font-weight:bold;margin:7px 0 3px}
             label{display:flex;gap:6px;align-items:center;padding:4px 0;cursor:pointer}label.disabled{color:#b1c0cb;cursor:default}
             input[type=checkbox]{appearance:none;display:grid;place-content:center;flex:none;width:14px;height:14px;margin:0;background:#171b20;border:1px solid #668298;border-radius:2px}
@@ -526,6 +563,10 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             <div class="hint">Kalendarz i darmowe pakiety z aktualności. Wybierz postacie ze wszystkich światów; wymagany 25 poziom.</div>
             <div class="tools"><button type="button" class="reload">Wczytaj postacie</button><button type="button" class="all">Wszystkie</button><button type="button" class="none">Żadna</button></div>
             <input class="search" type="search" aria-label="Szukaj postaci lub świata" placeholder="Szukaj postaci lub świata"><div class="count"></div><div class="list"></div>
+            <div class="preferences"><label><input class="auto" type="checkbox">Uruchamiaj automatycznie po nowej nagrodzie kalendarza</label>
+                <div class="hint">Używa zapisanego wyboru postaci, raz na dzień kalendarza. Gra musi być otwarta.</div>
+                <label class="home-label">Główna postać — powrót po odbiorze<select class="home" aria-label="Główna postać — powrót po odbiorze"><option value="">Bez powrotu</option></select></label>
+            </div>
             <div class="actions"><button type="button" class="start">Start</button><button type="button" class="stop" disabled>Stop</button></div>
             <div class="status" role="status" aria-live="polite">Wczytaj postacie, zaznacz wybrane i naciśnij Start.</div>
             <details><summary>Wyniki kolejki</summary><div class="log"></div></details>
@@ -536,10 +577,14 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         const active = () => !!store.get('run', null)?.running;
         const position = () => {
             if (host.hidden) return;
-            const tile = anchor.getBoundingClientRect(), rect = host.getBoundingClientRect();
+            const tile = anchor.getBoundingClientRect();
+            const belowSpace = Math.max(0, window.innerHeight - tile.bottom - 11), aboveSpace = Math.max(0, tile.top - 11);
+            const below = belowSpace >= aboveSpace;
+            // Constrain the dropdown to the free side of the tile so PPM remains reachable.
+            host.style.setProperty('--gift-options-height', Math.max(30, below ? belowSpace : aboveSpace) + 'px');
+            const rect = host.getBoundingClientRect();
             host.style.left = Math.max(6, Math.min(tile.right - rect.width, window.innerWidth - rect.width - 6)) + 'px';
-            const below = tile.bottom + 5;
-            host.style.top = Math.max(6, Math.min(below + rect.height <= window.innerHeight - 6 ? below : tile.top - rect.height - 5, window.innerHeight - rect.height - 6)) + 'px';
+            host.style.top = Math.max(6, Math.min(below ? tile.bottom + 5 : tile.top - rect.height - 5, window.innerHeight - rect.height - 6)) + 'px';
         };
         const count = () => { find('.count').textContent = `Wybrano ${chars.filter(char => eligible(char) && selected.has(key(char))).length} z ${chars.filter(eligible).length} postaci.`; };
         const renderList = () => {
@@ -558,13 +603,24 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                 label.append(box, document.createTextNode(`${char.nick} (${char.lvl}${char.prof})${eligible(char) ? '' : ' — wymagany 25 poziom'}`));
                 find('.list').append(label);
             }
+            const home = find('.home'); home.replaceChildren();
+            const none = document.createElement('option'); none.value = ''; none.textContent = 'Bez powrotu'; home.append(none);
+            for (const char of chars) {
+                const option = document.createElement('option'); option.value = key(char); option.textContent = `${char.nick} — ${char.world} (${char.lvl}${char.prof})`; home.append(option);
+            }
+            home.value = settings().homeKey || '';
+            find('.auto').checked = settings().autoStart === true;
             count(); position();
         };
         function render() {
             const run = store.get('run', null), running = !!run?.running;
+            if (!running || run.tabId !== identity.id) identity.release();
             for (const name of ['reload','all','none']) find('.' + name).disabled = running || loading;
             find('.start').disabled = running || loading || !batch || api.isBusy(); find('.stop').disabled = !running;
-            for (const box of root.querySelectorAll('input[type=checkbox]')) box.disabled = running || box.dataset.ineligible === 'true';
+            for (const box of root.querySelectorAll('.list input[type=checkbox]')) box.disabled = running || box.dataset.ineligible === 'true';
+            find('.home').disabled = running || loading;
+            find('.home').value = settings().homeKey || '';
+            find('.auto').checked = settings().autoStart === true;
             const signature = run ? `${run.id}:${run.updatedAt}:${run.message}` : '';
             if (signature !== lastStatus) {
                 status(run?.running && run.tabId !== tabId ? 'Kolejka działa w innej karcie.' : run?.message ?? 'Wybierz postacie i naciśnij Start.'); lastStatus = signature;
@@ -578,6 +634,8 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); host.hidden = true; } });
         document.addEventListener('pointerdown', event => { if (!event.composedPath().includes(host) && !event.composedPath().includes(anchor)) host.hidden = true; });
         find('.search').addEventListener('input', renderList);
+        find('.auto').addEventListener('change', () => { saveSettings({autoStart:find('.auto').checked}); });
+        find('.home').addEventListener('change', () => { saveSettings({homeKey:find('.home').value}); });
         for (const [selector, value] of [['.all',true],['.none',false]]) find(selector).onclick = () => {
             selected = new Set(value ? chars.filter(eligible).map(key) : []); store.set('selection', [...selected]); renderList();
         };
@@ -593,10 +651,25 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             } catch (error) { status(error.message); }
             finally { clearTimeout(timer); loading = false; render(); }
         };
-        find('.start').onclick = () => {
-            if (!batch || api.isBusy()) return;
-            void batch.start(chars.filter(char => selected.has(key(char)))).then(render).catch(error => status(error.message)); render();
-        };
+        async function begin(automatic = false) {
+            if (!batch || api.isBusy() || batch.busy || active() || loading) return;
+            const selectedChars = chars.filter(char => eligible(char) && selected.has(key(char)));
+            if (!selectedChars.length) {
+                if (!automatic) status('Zaznacz przynajmniej jedną postać od 25 poziomu.');
+                return;
+            }
+            const config = settings(), reward = api.calendarReward();
+            if (automatic && (!config.autoStart || !reward || store.get('autoEvent', '') === reward.key)) return;
+            const home = config.homeKey ? chars.find(char => key(char) === config.homeKey) : null;
+            if (config.homeKey && !home) { status('Wczytaj postacie i wybierz ponownie główną postać.'); return; }
+            // Mark before starting; reloads, a manual Stop and returning to an unselected main
+            // character must not start another run for the same calendar reward.
+            if (reward) store.set('autoEvent', reward.key);
+            identity.bind();
+            await batch.start(selectedChars, {home, source:automatic ? 'auto' : 'manual', calendarEvent:reward?.key ?? null});
+            render();
+        }
+        find('.start').onclick = () => { void begin().catch(error => status(error.message)); render(); };
         find('.stop').onclick = () => {
             if (batch) batch.stop();
             else { const run = store.get('run', null); if (run) store.set('run', {...run, running:false, message:'Zatrzymano kolejkę.'}); }
@@ -604,10 +677,11 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         };
         async function initialize() {
             if (!account) throw Error('Brak identyfikatora konta. Zaloguj się ponownie do gry.');
-            if (typeof GM_getTab !== 'function' || typeof GM_saveTab !== 'function') throw Error('Zaktualizuj panel Gogatki, aby uruchamiać kolejkę postaci.');
-            const tab = await new Promise(resolve => GM_getTab(resolve));
-            tab.gogatkiGiftTabId ??= uuid(); GM_saveTab(tab); tabId = tab.gogatkiGiftTabId;
-            batch = new BatchRunner({ store, tabId, notify:status, adapter:{
+            tabId = identity.id;
+            batch = new BatchRunner({ store, tabId, notify:text => {
+                if (!active()) identity.release();
+                status(text);
+            }, adapter:{
                 context, isBusy:() => api.isBusy(), collect:options => api.collectBatch(options),
                 async switchCharacter(char, signal) {
                     if (signal.aborted) throw Error('Przerwano kolejkę.');
@@ -631,12 +705,17 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         return {active, tick() {
             render();
             const run = store.get('run', null);
-            if (!batch || !run?.running || run.tabId !== tabId || batch.busy || api.isBusy()) return;
-            const current = context(), target = run.queue[run.index];
+            if (!batch || batch.busy || api.isBusy()) return;
+            if (!run?.running) {
+                if (settings().autoStart === true) void begin(true).catch(error => status(error.message));
+                return;
+            }
+            if (run.tabId !== tabId) return;
+            const current = context(), target = run.phase === 'return' ? run.home : run.queue[run.index];
             if (current.account !== account) { batch.stop('Zmieniono konto. Odśwież grę.'); return; }
             if (run.date !== warsawDate()) { batch.stop('Zmienił się dzień. Uruchom nową kolejkę.'); return; }
-            if (target && (!eligible(target) || (target.id === current.id && target.world === current.world))) void batch.drive();
-            else if (run.phase === 'switch') {
+            if ((!target && run.index >= run.queue.length) || (target && ((run.phase !== 'return' && !eligible(target)) || (target.id === current.id && target.world === current.world)))) void batch.drive();
+            else if (run.phase === 'switch' || run.phase === 'return') {
                 if (Date.now() - run.updatedAt > 45000) batch.stop('Nie udało się zmienić postaci w ciągu 45 sekund. Uruchom kolejkę ponownie.');
             } else batch.stop('Zmieniono postać poza kolejką. Uruchom kolejkę ponownie.');
         }};
