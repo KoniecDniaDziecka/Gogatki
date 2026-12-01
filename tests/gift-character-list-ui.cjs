@@ -17,6 +17,9 @@ const chars=[{id:1,nick:'Pierwsza',world:'alpha',lvl:100,prof:'w'},{id:2,nick:'D
    if(step==='hold'){held=route;return;}
    const headers={'Access-Control-Allow-Origin':'https://alpha.margonem.pl','Access-Control-Allow-Credentials':'true'};
    if(step==='503')return route.fulfill({status:503,headers:{...headers,'Set-Cookie':'hs3=fixture-new; Domain=.margonem.pl; Path=/; Secure; SameSite=Lax'},body:'Service unavailable'});
+   if(step==='404')return route.fulfill({status:404,headers,body:'Not found'});
+   if(step==='404-native')return page.evaluate(chars=>localStorage.setItem('Margonem',JSON.stringify({charlist:{123:chars}})),chars)
+    .then(()=>route.fulfill({status:404,headers,body:'Not found'}));
    return route.fulfill({headers,contentType:'application/json',body:step==='bad-json'?'{broken':JSON.stringify(step==='empty'?[]:step==='short'?[chars[0]]:chars)});
   });
   await page.goto('https://alpha.margonem.pl/');
@@ -52,7 +55,7 @@ const chars=[{id:1,nick:'Pierwsza',world:'alpha',lvl:100,prof:'w'},{id:2,nick:'D
   assert.equal(new URL(requests[0]).searchParams.get('hs3'),'fixture-old');
   assert.equal(new URL(requests[2]).searchParams.get('hs3'),'fixture-new','auth cookie reread on each attempt');
   assert.equal((await page.evaluate(()=>fixtureFetch)).every(request=>request.cache==='no-store'&&request.credentials==='include'),true);
-  assert.equal(requests.every(url=>new URL(url).searchParams.has('t')),true);
+  assert.equal(requests.every(url=>Array.from(new URL(url).searchParams.keys()).join(',')==='hs3'),true);
   const reload=options.getByRole('button',{name:'Wczytaj postacie',exact:true});
   const idle=()=>page.waitForFunction(()=>!document.getElementById('gogatki-gift-options').shadowRoot.querySelector('.reload').disabled);
   plan=['503','503','503'];let before=requests.length;
@@ -67,6 +70,23 @@ const chars=[{id:1,nick:'Pierwsza',world:'alpha',lvl:100,prof:'w'},{id:2,nick:'D
   plan=['bad-json','full'];before=requests.length;await reload.click();await idle();assert.equal(requests.length-before,2);
   assert.equal(await options.getByLabel('Druga (25m)',{exact:true}).isChecked(),true,'selection restored when API returns the character');
   assert.equal(await options.getByRole('combobox').inputValue(),'alpha:4');
+  await page.evaluate(chars=>localStorage.setItem('Margonem',JSON.stringify({charlist:{123:chars.map(char=>[char.id,char.nick,char.world,char.lvl,char.prof]),999:[{...chars[0],nick:'Obce konto'}]}})),chars);
+  plan=['404'];before=requests.length;await reload.click();await idle();
+  assert.equal(requests.length,before,'native game list avoids the failing API entirely');
+  assert.equal(await options.getByLabel('Druga (25m)',{exact:true}).isChecked(),true);
+  assert.equal(await options.getByRole('combobox').inputValue(),'alpha:4');
+  assert.equal(await options.getByText('Obce konto',{exact:false}).count(),0);
+  await page.evaluate(()=>localStorage.removeItem('Margonem'));
+  plan=['404'];before=requests.length;await reload.click();await idle();
+  assert.equal(requests.length-before,1,'hard 404 is not retried on the same endpoint');
+  assert.match(await options.locator('.status').textContent(),/standardowy wybór postaci/);
+  assert.equal(await options.locator('.list input').count(),4,'404 keeps Gift cache visible');
+  plan=['404-native'];before=requests.length;await reload.click();await idle();
+  assert.equal(requests.length-before,1);assert.match(await options.locator('.status').textContent(),/Lista postaci wczytana/);
+  assert.equal(await options.getByLabel('Druga (25m)',{exact:true}).isChecked(),true,'uses native list that appeared during the API request');
+  await page.evaluate(chars=>localStorage.setItem('Margonem',JSON.stringify({charlist:{999:chars}})),chars);
+  plan=['404'];before=requests.length;await reload.click();await idle();
+  assert.equal(requests.length-before,1,'another account native cache does not replace the list');
   plan=['hold'];before=requests.length;await reload.click();
   const waiting=Date.now();while(!held&&Date.now()-waiting<10000)await page.waitForTimeout(10);
   assert.ok(held,'character list request started');
@@ -75,7 +95,7 @@ const chars=[{id:1,nick:'Pierwsza',world:'alpha',lvl:100,prof:'w'},{id:2,nick:'D
   assert.equal(await page.evaluate(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:chars',[]).length),4);
   await held.fulfill({status:200,contentType:'application/json',body:JSON.stringify(chars)}).catch(()=>{});
   assert.deepEqual(errors,[]);
-  console.log(mode+': PASS — odroczona sesja, autoload po PPM, HTTP/JSON/puste odpowiedzi, świeży token, ponowienia, cache i zachowanie wyboru oraz głównej postaci.');
+  console.log(mode+': PASS — natywna lista konta, niedostępne API/404, sesja, HTTP/JSON/puste odpowiedzi, świeży token, cache i zachowanie ustawień.');
   await context.close();
  }
  }finally{await browser.close();}
