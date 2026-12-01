@@ -1,4 +1,4 @@
-// Gift 1.2.2 — odporne wczytywanie listy postaci z ponawianiem i zachowaniem wyboru.
+// Gift 1.2.3 — natywna lista postaci i obsługa niedostępnego publicznego API.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -196,6 +196,32 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         }
         return [...new Map(chars.map(char => [`${char.world}:${char.id}`, char])).values()]
             .sort((a, b) => a.world.localeCompare(b.world) || b.lvl - a.lvl || a.nick.localeCompare(b.nick));
+    }
+    function gameCharacters(storage, account) {
+        // Margonem keeps account-scoped lists here; never use another account's entry.
+        // The native list supports objects and [id,nick,world,lvl,prof,...] tuples.
+        if (!/^[1-9]\d*$/.test(String(account))) return [];
+        try {
+            const rows = JSON.parse(storage.getItem('Margonem') || 'null')?.charlist?.[String(account)];
+            if (!Array.isArray(rows)) return [];
+            const chars = [];
+            for (const row of rows) {
+                let entry;
+                if (Array.isArray(row)) {
+                    const [id,nick,world,lvl,prof] = row; entry = {id,nick,world,lvl,prof};
+                } else if (row && typeof row === 'object') {
+                    const nested = [row.character,row.char,row.hero,row.data,row.d,row.value].find(value => value && typeof value === 'object' && !Array.isArray(value));
+                    const value = Object.fromEntries(Object.entries(nested || row).map(([key,value]) => [key.toLowerCase(),value]));
+                    entry = {id:value.id ?? value.charid ?? value.characterid,
+                        nick:value.nick ?? value.nickname ?? value.name,
+                        world:value.world ?? value.server ?? value.worldname ?? value.servername,
+                        lvl:value.lvl ?? value.level, prof:value.prof ?? value.profession ?? value.class};
+                }
+                // One incomplete row must not hide the rest of the account's characters.
+                try { chars.push(...normalizeChars([entry])); } catch {}
+            }
+            return chars.length ? normalizeChars(chars) : [];
+        } catch { return []; }
     }
     function waitForCharacters(ms, signal) {
         return new Promise((resolve, reject) => {
@@ -502,7 +528,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars, tabIdentity, fetchCharacters }; return;
+        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars, tabIdentity, fetchCharacters, gameCharacters }; return;
     }
     if (window.top !== window.self || window.__standaloneFreeGift) return;
     window.__standaloneFreeGift = true;
@@ -611,6 +637,9 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         if (!account) return {active:() => false, tick(options) {
             if (cookie('user_id')) { queue = mountQueue(anchor); queue.tick(options); }
         }};
+        const nativeCharacters = () => {
+            try { return gameCharacters(window.localStorage, account); } catch { return []; }
+        };
         const prefix = `gogatki:gift:queue:v1:${suffix}:${account}:`;
         const store = { get:(name, fallback) => GM_getValue(prefix + name, fallback), set:(name, value) => GM_setValue(prefix + name, value) };
         const settings = () => store.get('settings', {autoStart:false, homeKey:''});
@@ -619,6 +648,10 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         let batch = null, initError = '', loading = false, tabId = '', lastStatus = '', characterRequest = null;
         let chars = [], selected = new Set(store.get('selection', []));
         try { const cached = store.get('chars', []); if (Array.isArray(cached) && cached.length) chars = normalizeChars(cached); } catch { /* Retry from the API without touching saved choices. */ }
+        try {
+            const native = nativeCharacters();
+            if (!chars.length && native.length) { chars = native; store.set('chars', native); }
+        } catch { /* Keep Gift's cache when browser storage is unavailable. */ }
         const key = char => `${char.world}:${char.id}`;
         const host = document.createElement('div'); host.id = 'gogatki-gift-options'; host.hidden = true;
         host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;width:296px;max-width:calc(100vw - 12px);display:block';
@@ -737,14 +770,25 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                         onRetry:(error, delay) => status(`${error.message} Ponawiam za ${delay / 1000} s.${chars.length ? ' Poprzednia lista pozostaje dostępna.' : ''}`),
                         request:async signal => {
                             checkAccount();
+                            const native = nativeCharacters();
+                            if (native.length) return native;
                             const token = cookie('hs3');
                             if (!token) throw Error('Sesja gry nie jest jeszcze gotowa.');
                             const abort = new AbortController(), cancel = () => abort.abort();
                             signal.addEventListener('abort', cancel, {once:true});
                             const timer = setTimeout(() => abort.abort(), 15000);
                             try {
-                                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(token)}&t=${Date.now()}`, {credentials:'include',cache:'no-store',signal:abort.signal});
-                                if (!response.ok) throw Error(`Nie udało się pobrać postaci (HTTP ${response.status}).`);
+                                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(token)}`, {credentials:'include',cache:'no-store',signal:abort.signal});
+                                if (!response.ok) {
+                                    // The game's own list may have arrived while the API request was pending.
+                                    const fallback = nativeCharacters();
+                                    if (fallback.length) return fallback;
+                                    const error = Error(response.status === 404
+                                        ? 'API listy postaci zwraca HTTP 404. Otwórz standardowy wybór postaci w grze i ponów wczytywanie.'
+                                        : `Nie udało się pobrać postaci (HTTP ${response.status}).`);
+                                    if (response.status === 404) error.retryable = false;
+                                    throw error;
+                                }
                                 const data = await response.json(); checkAccount(); return data;
                             } catch (error) {
                                 if (abort.signal.aborted && !signal.aborted) throw Error('Przekroczono czas pobierania postaci.');

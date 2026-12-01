@@ -6,7 +6,7 @@ const {webcrypto} = require('node:crypto');
 const source = fs.readFileSync(`${__dirname}/../gogatki/modules/gift.js`, 'utf8');
 const sandbox = {module:{exports:{}},crypto:webcrypto,structuredClone,AbortController,setInterval,clearInterval,setTimeout,clearTimeout};
 vm.runInNewContext(source.slice(source.indexOf('(() => {'), source.lastIndexOf('})();')+5), sandbox);
-const {BatchRunner,collectRewards,controller,normalizeChars,freePromotions,availableCalendarDay,tabIdentity,fetchCharacters} = sandbox.module.exports;
+const {BatchRunner,collectRewards,controller,normalizeChars,freePromotions,availableCalendarDay,tabIdentity,fetchCharacters,gameCharacters} = sandbox.module.exports;
 const now = Date.parse('2026-12-03T12:00:00Z');
 const start = Date.parse('2026-12-01T00:00:00+01:00')/1000;
 const chars = [{id:1,nick:'Pierwsza',world:'alpha',lvl:100},{id:2,nick:'Druga',world:'beta',lvl:25},{id:3,nick:'Mala',world:'beta',lvl:24}];
@@ -272,5 +272,26 @@ test('anulowanie pobierania w odstępie między próbami zapobiega następnemu �
 test('odpowiedź otrzymana po anulowaniu nie jest zwracana jako poprawna lista',async()=>{
  const controller=new AbortController();let calls=0;
  await assert.rejects(fetchCharacters({signal:controller.signal,request:async()=>{calls++;controller.abort();return chars;},wait:async()=>{}}),/Anulowano/);
+ assert.equal(calls,1);
+});
+test('czyta natywne postacie tylko dla bieżącego konta, ze wszystkich światów',()=>{
+ const storage={getItem:key=>{assert.equal(key,'Margonem');return JSON.stringify({charlist:{123:chars,999:[{...chars[0],nick:'Obce konto'}]}});}};
+ const result=gameCharacters(storage,'123');assert.equal(result.length,3);assert.equal(result.some(char=>char.world==='beta'),true);
+ assert.equal(result.some(char=>char.nick==='Obce konto'),false);assert.equal(gameCharacters(storage,'456').length,0);
+ assert.equal(gameCharacters(storage,'__proto__').length,0);
+});
+test('obsługuje natywne krotki i obiekty, pomijając pojedynczy uszkodzony wpis',()=>{
+ const native=[[1,'Pierwsza','alpha',100,'w'],{character:{characterId:2,nickname:'Druga',worldName:'beta',level:25,profession:'m'}},null,{d:{ID:3,NICK:'Mala',WORLD:'beta',LVL:24,PROF:'t'}}];
+ const result=gameCharacters({getItem:()=>JSON.stringify({charlist:{123:native}})},123);
+ assert.equal(result.length,3);assert.equal(result.find(char=>char.id===2).lvl,25);assert.equal(result.find(char=>char.id===3).nick,'Mala');
+});
+test('uszkodzona lub niedostępna pamięć gry nie powoduje błędu modułu',()=>{
+ assert.equal(gameCharacters({getItem:()=>'{broken'},123).length,0);
+ assert.equal(gameCharacters({getItem:()=>{throw Error('Storage disabled');}},123).length,0);
+ assert.equal(gameCharacters({getItem:()=>JSON.stringify({charlist:{999:chars}})},123).length,0);
+});
+test('HTTP 404 nie jest bez końca ponawiane na tym samym adresie',async()=>{
+ let calls=0;
+ await assert.rejects(fetchCharacters({request:async()=>{calls++;const error=Error('HTTP 404');error.retryable=false;throw error;},wait:async()=>{}}),/HTTP 404/);
  assert.equal(calls,1);
 });
