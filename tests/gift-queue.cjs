@@ -6,7 +6,7 @@ const {webcrypto} = require('node:crypto');
 const source = fs.readFileSync(`${__dirname}/../gogatki/modules/gift.js`, 'utf8');
 const sandbox = {module:{exports:{}},crypto:webcrypto,structuredClone,AbortController,setInterval,clearInterval,setTimeout,clearTimeout};
 vm.runInNewContext(source.slice(source.indexOf('(() => {'), source.lastIndexOf('})();')+5), sandbox);
-const {BatchRunner,collectRewards,controller,normalizeChars,freePromotions,availableCalendarDay,tabIdentity} = sandbox.module.exports;
+const {BatchRunner,collectRewards,controller,normalizeChars,freePromotions,availableCalendarDay,tabIdentity,fetchCharacters} = sandbox.module.exports;
 const now = Date.parse('2026-12-03T12:00:00Z');
 const start = Date.parse('2026-12-01T00:00:00+01:00')/1000;
 const chars = [{id:1,nick:'Pierwsza',world:'alpha',lvl:100},{id:2,nick:'Druga',world:'beta',lvl:25},{id:3,nick:'Mala',world:'beta',lvl:24}];
@@ -237,4 +237,40 @@ test('stary zapis oczekiwania na postać również jest wznawiany',async()=>{
 test('brak obsługi zmiany postaci jest błędem kończącym kolejkę',async()=>{
  const f=fixture();f.adapter.switchCharacter=async()=>{const error=Error('Brak mechanizmu');error.retryable=false;throw error;};
  await f.make().start(chars);assert.equal(f.store.get('run').running,false);f.advance(15000);await f.make().retryNavigation();assert.equal(f.store.get('run').running,false);
+});
+test('pobieranie postaci ponawia błąd sieci i pustą odpowiedź, potem zwraca poprawną listę',async()=>{
+ let calls=0;const delays=[],attempts=[];
+ const list=await fetchCharacters({request:async()=>{calls++;if(calls===1)throw Error('Network');return calls===2?[]:chars;},
+  wait:async ms=>delays.push(ms),onAttempt:n=>attempts.push(n)});
+ assert.equal(list.length,3);assert.equal(calls,3);assert.deepEqual(delays,[2000,5000]);assert.deepEqual(attempts,[1,2,3]);
+});
+test('trzy nieudane pobrania nie modyfikują poprzedniej listy',async()=>{
+ const cached=structuredClone(chars);let calls=0;
+ await assert.rejects(fetchCharacters({request:async()=>{calls++;return [];},cached,wait:async()=>{}}),/pustą listę/);
+ assert.equal(calls,3);assert.deepEqual(cached,chars);
+});
+test('chwilowo skrócona lista jest potwierdzana kolejnym pobraniem',async()=>{
+ let calls=0;
+ const result=await fetchCharacters({request:async()=>++calls===1?[chars[0]]:chars,cached:chars,wait:async()=>{}});
+ assert.equal(calls,2);assert.equal(result.length,3);
+});
+test('poprawna stale krótsza lista może zostać przyjęta po trzech próbach',async()=>{
+ let calls=0;
+ const result=await fetchCharacters({request:async()=>{calls++;return [chars[0]];},cached:chars,wait:async()=>{}});
+ assert.equal(calls,3);assert.equal(result.length,1);
+});
+test('zmiana konta nie wywołuje kolejnych zapytań listy',async()=>{
+ let calls=0;
+ await assert.rejects(fetchCharacters({request:async()=>{calls++;const error=Error('Zmieniono konto');error.retryable=false;throw error;},wait:async()=>{}}),/Zmieniono konto/);
+ assert.equal(calls,1);
+});
+test('anulowanie pobierania w odstępie między próbami zapobiega następnemu żądaniu',async()=>{
+ const controller=new AbortController();let calls=0;
+ await assert.rejects(fetchCharacters({signal:controller.signal,request:async()=>{calls++;return [];},wait:async()=>controller.abort()}),/Anulowano/);
+ assert.equal(calls,1);
+});
+test('odpowiedź otrzymana po anulowaniu nie jest zwracana jako poprawna lista',async()=>{
+ const controller=new AbortController();let calls=0;
+ await assert.rejects(fetchCharacters({signal:controller.signal,request:async()=>{calls++;controller.abort();return chars;},wait:async()=>{}}),/Anulowano/);
+ assert.equal(calls,1);
 });
