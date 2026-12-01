@@ -1,4 +1,4 @@
-// Gift 1.2.0 — automatyczna kolejka nagród i powrót na główną postać; opcje po PPM.
+// Gift 1.2.1 — ponawianie przerwanego przelogowania i powrotu na główną postać.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -250,6 +250,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         return { result, promotionsClaimed };
     }
     const MIN_LEVEL = 25;
+    const SWITCH_RETRY_DELAY = 15000;
     const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
     const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
     function tabIdentity(win) {
@@ -319,6 +320,56 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             if (this.store.get('lease', null)?.pageId === this.pageId) this.store.set('lease', null);
         }
 
+        async navigate(run, target, phase, retry = false) {
+            const current = this.guard(run);
+            const key = `${phase}:${target.world}:${target.id}`;
+            const previous = run.navigation?.key === key ? run.navigation : null;
+            const attempts = Math.max(previous?.attempts ?? 0, retry ? 1 : 0) + 1;
+            run.phase = phase;
+            run.navigation = {key, attempts, from:previous?.from ?? {id:current.id, world:current.world}, nextAttemptAt:this.now() + SWITCH_RETRY_DELAY};
+            run.message = `${retry ? 'Ponawiam przelogowanie' : phase === 'return' ? 'Wracam na główną postać' : 'Przelogowanie'}: ${target.nick} (${target.world})${attempts > 1 ? ` — próba ${attempts}` : ''}…`;
+            this.save(run);
+            this.guard(run);
+            try { await this.adapter.switchCharacter(target, this.controller.signal, {retry, attempts}); }
+            catch (error) {
+                this.guard(run);
+                if (error.retryable === false) throw error;
+                run.navigation.lastError = error.message || String(error);
+                run.message = `Przelogowanie na ${target.nick} (${target.world}) przerwane. Ponowię za 15 s. ${run.navigation.lastError}`;
+                this.save(run);
+            }
+        }
+
+        async retryNavigation() {
+            if (this.busy || this.adapter.isBusy?.() || this.adapter.canSwitch?.() === false) return;
+            const run = this.state();
+            if (!run?.running || run.tabId !== this.tabId || !['switch','return'].includes(run.phase)) return;
+            const target = run.phase === 'return' ? run.home : run.queue[run.index];
+            if (!target) return;
+            const current = this.adapter.context();
+            const atTarget = current.id === target.id && current.world === target.world;
+            if (atTarget && this.adapter.isReady?.() !== false) return;
+            if (this.now() < (run.navigation?.nextAttemptAt ?? run.updatedAt + SWITCH_RETRY_DELAY)) return;
+            const from = run.navigation?.from;
+            if (!atTarget && from && Number.isFinite(current.id) && current.id > 0 && (current.id !== from.id || current.world !== from.world)) {
+                this.stop('Zmieniono postać poza kolejką. Kolejka zatrzymana.'); return;
+            }
+            const lease = this.store.get('lease', null);
+            if (lease && lease.pageId !== this.pageId && lease.until > this.now()) return;
+            this.busy = true;
+            this.controller = new AbortController();
+            this.store.set('lease', {pageId:this.pageId, until:this.now() + 30000});
+            try {
+                this.guard(run);
+                await this.navigate(run, target, run.phase, true);
+            } catch (error) {
+                const latest = this.state();
+                if (latest?.id === run.id && latest.running && this.store.get('lease', null)?.pageId === this.pageId) {
+                    this.save({...latest, running:false, phase:'error', message:error.message});
+                }
+            } finally { this.release(); this.busy = false; }
+        }
+
         stop(message = 'Zatrzymano. Możesz uruchomić nową kolejkę.') {
             const run = this.state();
             if (run?.running) this.save({ ...run, running: false, message });
@@ -377,15 +428,11 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                     }
                     if (char.world !== context.world || char.id !== context.id) {
                         if (!allowNavigation) throw new Error('Przelogowanie nie powiodło się. Spróbuj ponownie.');
-                        run.phase = 'switch';
-                        run.message = `Przelogowanie: ${char.nick} (${char.world})…`;
-                        this.save(run);
-                        // Stan jest zapisany przed zmianą strony. Kontynuuje tylko ta sama karta Tampermonkey.
-                        this.guard(run);
-                        await this.adapter.switchCharacter(char, this.controller.signal);
+                        await this.navigate(run, char, 'switch');
                         return;
                     }
                     this.assertTarget(run);
+                    run.navigation = null;
                     run.phase = 'collecting';
                     const summary = await this.adapter.collect({
                         signal: this.controller.signal,
@@ -406,14 +453,11 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                 }
                 const context = this.guard(run);
                 if (run.home && (run.home.id !== context.id || run.home.world !== context.world)) {
-                    run.phase = 'return';
-                    run.message = `Nagrody odebrane. Wracam na główną postać: ${run.home.nick} (${run.home.world})…`;
-                    this.save(run);
-                    this.guard(run);
-                    await this.adapter.switchCharacter(run.home, this.controller.signal);
+                    await this.navigate(run, run.home, 'return');
                     return;
                 }
                 run.running = false;
+                run.navigation = null;
                 run.phase = 'done';
                 run.message = `Gotowe: ${run.results.filter(item => item.result === 'odebrano').length} okienek kalendarza, ${run.results.reduce((sum, item) => sum + (item.promotionsClaimed ?? 0), 0)} darmowych pakietów, ${run.results.length} sprawdzonych postaci.`;
                 if (run.home) run.message += ` Powrót: ${run.home.nick} (${run.home.world}).`;
@@ -529,6 +573,11 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         const context = () => {
             const hero = window.Engine?.hero?.d ?? window.hero;
             return { id:Number(hero?.id), lvl:Number(hero?.lvl), account:cookie('user_id'), world:window.location.hostname.split('.')[0] };
+        };
+        const characterReady = () => {
+            const lock = window.Engine?.lock || window.g?.lock;
+            return !!heroId() && (window.Engine ? window.Engine.allInit !== false : window.g?.init == null || window.g.init > 4)
+                && !lock?.check?.('battle') && !lock?.check?.('logoff');
         };
         const suffix = window.location.hostname.endsWith('.margonem.pl') ? 'pl' : 'com';
         const account = context().account;
@@ -682,18 +731,25 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                 if (!active()) identity.release();
                 status(text);
             }, adapter:{
-                context, isBusy:() => api.isBusy(), collect:options => api.collectBatch(options),
-                async switchCharacter(char, signal) {
+                context, isReady:characterReady, isBusy:() => api.isBusy(), collect:options => api.collectBatch(options),
+                canSwitch:() => !(window.Engine?.lock || window.g?.lock)?.check?.('battle') && window.navigator.onLine !== false,
+                async switchCharacter(char, signal, {retry = false} = {}) {
                     if (signal.aborted) throw Error('Przerwano kolejkę.');
                     const lock = window.Engine?.lock || window.g?.lock;
-                    if (lock?.check?.('battle') || lock?.check?.('logoff')) throw Error('Poczekaj na koniec walki lub wylogowania.');
+                    if (lock?.check?.('battle') || (!retry && lock?.check?.('logoff'))) throw Error('Poczekaj na koniec walki lub wylogowania.');
+                    const current = context();
+                    if (retry && current.id === char.id && current.world === char.world && !characterReady()) {
+                        window.location.reload(); return;
+                    }
                     if (typeof window.Engine?.changePlayer?.changePlayerRequest === 'function') window.Engine.changePlayer.changePlayerRequest(char.id);
                     else if (!window.Engine) {
                         window._g('logoff&a=start');
                         document.cookie = `mchar_id=${char.id};path=/;domain=.margonem.${suffix};SameSite=Lax${window.location.protocol === 'https:' ? ';Secure' : ''}`;
                         await new Promise(resolve => setTimeout(resolve, 500));
                         if (!signal.aborted) window.location.replace(`https://${char.world}.margonem.${suffix}/`);
-                    } else throw Error('Nie znaleziono mechanizmu zmiany postaci.');
+                    } else {
+                        const error = Error('Nie znaleziono mechanizmu zmiany postaci.'); error.retryable = false; throw error;
+                    }
                 }
             }});
             render();
@@ -702,22 +758,21 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         window.addEventListener('resize', position);
         window.addEventListener('pagehide', () => { batch?.release(); batch?.controller?.abort(); host.remove(); }, {once:true});
         renderList(); render();
-        return {active, tick() {
+        return {active, tick({ready = true} = {}) {
             render();
             const run = store.get('run', null);
             if (!batch || batch.busy || api.isBusy()) return;
             if (!run?.running) {
-                if (settings().autoStart === true) void begin(true).catch(error => status(error.message));
+                if (ready && settings().autoStart === true) void begin(true).catch(error => status(error.message));
                 return;
             }
             if (run.tabId !== tabId) return;
             const current = context(), target = run.phase === 'return' ? run.home : run.queue[run.index];
             if (current.account !== account) { batch.stop('Zmieniono konto. Odśwież grę.'); return; }
             if (run.date !== warsawDate()) { batch.stop('Zmienił się dzień. Uruchom nową kolejkę.'); return; }
-            if ((!target && run.index >= run.queue.length) || (target && ((run.phase !== 'return' && !eligible(target)) || (target.id === current.id && target.world === current.world)))) void batch.drive();
-            else if (run.phase === 'switch' || run.phase === 'return') {
-                if (Date.now() - run.updatedAt > 45000) batch.stop('Nie udało się zmienić postaci w ciągu 45 sekund. Uruchom kolejkę ponownie.');
-            } else batch.stop('Zmieniono postać poza kolejką. Uruchom kolejkę ponownie.');
+            if (ready && ((!target && run.index >= run.queue.length) || (target && ((run.phase !== 'return' && !eligible(target)) || (target.id === current.id && target.world === current.world))))) void batch.drive();
+            else if (run.phase === 'switch' || run.phase === 'return') void batch.retryNavigation();
+            else if (ready) batch.stop('Zmieniono postać poza kolejką. Uruchom kolejkę ponownie.');
         }};
     }
     function mount() {
@@ -837,13 +892,15 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         installHook(window.Engine?.communication, 'parseJSON');
         installHook(window, 'parseInput');
         refreshClaimView();
-        if (!document.body || !heroId() || typeof window._g !== 'function') return;
-        if (!panel) { character = heroId(); mount(); }
+        if (!document.body || typeof window._g !== 'function') return;
+        if (!panel) { if (!heroId()) return; character = heroId(); mount(); }
         // allInit and g.init distinguish a loaded character from the game still starting.
-        const ready = window.Engine ? window.Engine.allInit !== false :
-            (window.g?.init == null || window.g.init > 4);
+        const ready = !!heroId() && (window.Engine ? window.Engine.allInit !== false :
+            (window.g?.init == null || window.g.init > 4));
         const lock = window.Engine?.lock || window.g?.lock;
-        if (!ready || lock?.check?.('battle') || lock?.check?.('logoff')) { readySince = null; return; }
+        if (!ready || lock?.check?.('battle') || lock?.check?.('logoff')) {
+            readySince = null; queue?.tick({ready:false}); return;
+        }
         if (heroId() !== character && !pending && !api.isBusy()) {
             character = heroId(); checked = false; readySince = null; resetCharacterView();
         }

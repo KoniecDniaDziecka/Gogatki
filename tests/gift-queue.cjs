@@ -13,7 +13,7 @@ const chars = [{id:1,nick:'Pierwsza',world:'alpha',lvl:100},{id:2,nick:'Druga',w
 function fixture() {
  const values = new Map(), calls = [], opened = new Set(), used = new Set();
  const store = {get:(k,fallback)=>values.has(k)?structuredClone(values.get(k)):fallback,set:(k,v)=>values.set(k,structuredClone(v))};
- let current = {...chars[0],account:'123'}, active = true;
+ let current = {...chars[0],account:'123'}, active = true, clock = now;
  const calendar = () => ({start_ts:start,end_ts:start+31*86400,days:{0:{isOpened:0},1:{isOpened:0},2:{isOpened:opened.has(current.id)?1:0}}});
  const promotions = () => ({active:[
   {id:current.id*10+1,is_used:used.has(current.id*10+1)?1:0},
@@ -32,8 +32,8 @@ function fixture() {
   }
  };
  const adapter = {context:()=>current,collect:options=>collectRewards(game,options),switchCharacter:async char=>calls.push(['switch',char.id,char.world])};
- const make = (tabId='tab')=>new BatchRunner({store,adapter,tabId,now:()=>now});
- return {store,calls,opened,used,game,adapter,make,calendar,setCurrent:char=>{current={...char,account:'123'};},inactive:()=>{active=false;}};
+ const make = (tabId='tab')=>new BatchRunner({store,adapter,tabId,now:()=>clock});
+ return {store,calls,opened,used,game,adapter,make,calendar,advance:ms=>{clock+=ms;},setCurrent:char=>{current={...char,account:'123'};},inactive:()=>{active=false;}};
 }
 
 test('identyfikator karty nie wymaga GM_getTab i przywraca wcześniejszą nazwę',()=>{
@@ -164,4 +164,77 @@ test('wykrywanie nowej nagrody kalendarza odróżnia dni i ignoruje odebrane oki
  f.game.worldTime=()=>now/1000+86400;
  assert.equal(api.calendarReward().day,4);assert.notEqual(first.key,api.calendarReward().key);
  calendar.days[3].isOpened=1;api.observeCalendar(calendar);assert.equal(api.calendarReward(),null);
+});
+test('ponawia ciche nieudane przelogowanie po 15 sekundach i zachowuje odebrane nagrody',async()=>{
+ const f=fixture();await f.make().start(chars);
+ const switches=()=>f.calls.filter(call=>call[0]==='switch').length;
+ assert.equal(switches(),1);await f.make().retryNavigation();assert.equal(switches(),1);
+ f.advance(14999);await f.make().retryNavigation();assert.equal(switches(),1);
+ f.advance(1);await f.make().retryNavigation();assert.equal(switches(),2);
+ assert.equal(f.store.get('run').navigation.attempts,2);assert.equal(f.store.get('run').index,1);
+ assert.equal(f.store.get('run').results.length,1);assert.equal(f.opened.size,1);assert.equal(f.used.size,2);
+ await f.make().retryNavigation();assert.equal(switches(),2,'no rapid retries');
+ f.advance(15000);await f.make().retryNavigation();assert.equal(switches(),3);
+});
+test('błąd wywołania przelogowania pozostawia aktywną kolejkę do ponowienia',async()=>{
+ const f=fixture();let calls=0;
+ f.adapter.switchCharacter=async()=>{calls++;throw Error('Przerwane połączenie');};
+ await f.make().start(chars);
+ assert.equal(f.store.get('run').running,true);assert.equal(f.store.get('run').phase,'switch');
+ assert.match(f.store.get('run').message,/Ponowię za 15 s/);
+ f.advance(15000);await f.make().retryNavigation();assert.equal(calls,2);assert.equal(f.store.get('run').running,true);
+});
+test('nie ponawia po dotarciu na cel, kontynuuje odbiór i kasuje stan ponawiania',async()=>{
+ const f=fixture();await f.make().start(chars);f.setCurrent(chars[1]);f.advance(16000);
+ const count=f.calls.length;await f.make().retryNavigation();assert.equal(f.calls.length,count);
+ await f.make().drive();assert.equal(f.store.get('run').running,false);assert.equal(f.store.get('run').navigation,null);
+ assert.equal(f.calls.filter(call=>call[0]==='switch').length,1);assert.equal(f.opened.size,2);
+});
+test('ponawia wejście, jeśli postać jest wybrana, ale jej ładowanie utknęło',async()=>{
+ const f=fixture();await f.make().start(chars);f.setCurrent(chars[1]);f.adapter.isReady=()=>false;f.advance(15000);
+ const count=f.calls.length;await f.make().retryNavigation();assert.equal(f.calls.length,count+1);
+ assert.deepEqual(f.calls.at(-1),['switch',2,'beta']);assert.equal(f.store.get('run').running,true);
+ assert.equal(f.store.get('run').results.length,1);
+ f.adapter.isReady=()=>true;await f.make().drive();assert.equal(f.store.get('run').running,false);
+});
+test('ponawia również powrót na główną postać bez ponawiania odbioru',async()=>{
+ const f=fixture();await f.make().start([chars[0]],{home:chars[1]});
+ f.advance(15000);await f.make().retryNavigation();
+ assert.equal(f.store.get('run').phase,'return');assert.equal(f.store.get('run').navigation.attempts,2);
+ assert.equal(f.opened.size,1);f.setCurrent(chars[1]);await f.make().drive();assert.equal(f.store.get('run').running,false);
+});
+test('Stop i inna karta nie mogą uruchomić ponowienia',async()=>{
+ const f=fixture();await f.make().start(chars);f.advance(15000);const count=f.calls.length;
+ await f.make('other-tab').retryNavigation();assert.equal(f.calls.length,count);
+ f.make().stop();await f.make().retryNavigation();assert.equal(f.calls.length,count);
+});
+test('zatrzymanie podczas trwającej ponownej próby nie odtwarza kolejki',async()=>{
+ const f=fixture();await f.make().start(chars);f.advance(15000);let finish;
+ f.adapter.switchCharacter=()=>new Promise(resolve=>{finish=resolve;});
+ const runner=f.make(), work=runner.retryNavigation();runner.stop();finish();await work;
+ assert.equal(f.store.get('run').running,false);f.advance(30000);await runner.retryNavigation();assert.equal(f.store.get('run').running,false);
+});
+test('walka lub brak sieci odkładają próbę bez zużywania kolejnych podejść',async()=>{
+ const f=fixture();await f.make().start(chars);f.advance(15000);
+ f.adapter.canSwitch=()=>false;const count=f.calls.length;await f.make().retryNavigation();assert.equal(f.calls.length,count);
+ f.adapter.canSwitch=()=>true;await f.make().retryNavigation();assert.equal(f.store.get('run').navigation.attempts,2);
+});
+test('ręczna zmiana na inną postać zatrzymuje ponawianie',async()=>{
+ const f=fixture();await f.make().start(chars);f.setCurrent(chars[2]);f.advance(15000);const count=f.calls.length;
+ await f.make().retryNavigation();assert.equal(f.calls.length,count);assert.equal(f.store.get('run').running,false);
+});
+test('zmiana konta lub dnia zatrzymuje ponowienie przed wysłaniem zapytania',async()=>{
+ for(const change of ['account','day']){
+  const f=fixture();await f.make().start(chars);f.advance(15000);const count=f.calls.length;
+  if(change==='account'){const original=f.adapter.context;f.adapter.context=()=>({...original(),account:'other'});}else f.advance(86400000);
+  await f.make().retryNavigation();assert.equal(f.calls.length,count);assert.equal(f.store.get('run').running,false);
+ }
+});
+test('stary zapis oczekiwania na postać również jest wznawiany',async()=>{
+ const f=fixture();await f.make().start(chars);const run=f.store.get('run');delete run.navigation;f.store.set('run',run);f.advance(15000);
+ await f.make().retryNavigation();assert.equal(f.store.get('run').navigation.attempts,2);assert.equal(f.store.get('run').running,true);
+});
+test('brak obsługi zmiany postaci jest błędem kończącym kolejkę',async()=>{
+ const f=fixture();f.adapter.switchCharacter=async()=>{const error=Error('Brak mechanizmu');error.retryable=false;throw error;};
+ await f.make().start(chars);assert.equal(f.store.get('run').running,false);f.advance(15000);await f.make().retryNavigation();assert.equal(f.store.get('run').running,false);
 });
