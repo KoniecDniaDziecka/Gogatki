@@ -44,9 +44,29 @@ const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
    const state=()=>read('game',{opened:[],used:[],calls:[],switches:[]});
    const save=value=>write('game',value);
    const parse=()=>42;
-   if(mode==='NI')window.Engine={allInit:true,hero:{d:hero},map:{d:{id:1}},communication:{parseJSON:parse},rewardsCalendarActive:true,getWorldTime:()=>Date.now()/1000+read('fixtureOffsetDays',0)*86400,lock:{check:()=>false},changePlayer:{changePlayerRequest(next){const data=state();data.switches.push(next);save(data);location.assign('https://'+(next===2?'beta':'alpha')+'.margonem.pl/#'+next);}}};
+   const runKey='gogatki:gift:queue:v1:pl:123:run';
+   const navigationAttempt=next=>{
+    const failure=read('navigation-failure',{enabled:false,attempts:{}});
+    if(!failure.enabled)return true;
+    const run=GM_getValue(runKey,null),key=run.phase+':'+next;
+    failure.attempts[key]=(failure.attempts[key]||0)+1;write('navigation-failure',failure);
+    const blocked=(key==='switch:2'&&failure.attempts[key]<=2)||(key==='return:1'&&failure.attempts[key]===1);
+    write('navigation-stuck',blocked);
+    if(blocked){
+     if(mode==='NI'&&failure.attempts[key]===1)return false;
+     throw Error('Symulowane przerwane przelogowanie');
+    }
+    if(mode==='NI'&&key==='switch:2'&&failure.attempts[key]===3)write('navigation-stall-target',true);
+    return true;
+   };
+   window.fixtureBreakNavigation=()=>write('navigation-failure',{enabled:true,attempts:{}});
+   window.fixtureNavigation=()=>read('navigation-failure',{enabled:false,attempts:{}});
+   const lock={check:kind=>kind==='logoff'&&read('navigation-stuck',false)};
+   const stalled=mode==='NI'&&id===2&&read('navigation-stall-target',false);
+   if(stalled)write('navigation-stall-target',false);
+   if(mode==='NI')window.Engine={allInit:!stalled,hero:{d:hero},map:{d:{id:1}},communication:{parseJSON:parse},rewardsCalendarActive:true,getWorldTime:()=>Date.now()/1000+read('fixtureOffsetDays',0)*86400,lock,changePlayer:{changePlayerRequest(next){if(!navigationAttempt(next))return;const data=state();data.switches.push(next);save(data);location.assign('https://'+(next===2?'beta':'alpha')+'.margonem.pl/?character='+next+'#'+next);}}};
    else {
-    window.hero=hero;window.g={init:5,lock:{check:()=>false}};window.parseInput=parse;window.getWorldTime=()=>Date.now()/1000+read('fixtureOffsetDays',0)*86400;
+    window.hero=hero;window.g={init:5,lock};window.parseInput=parse;window.getWorldTime=()=>Date.now()/1000+read('fixtureOffsetDays',0)*86400;
     document.addEventListener('DOMContentLoaded',()=>{const icon=document.createElement('div');icon.id='new_event_calendar';document.body.append(icon);});
    }
    window.fixtureCalendar=()=>({start_ts:start+read('fixtureOffsetDays',0)*86400,end_ts:start+(read('fixtureOffsetDays',0)+31)*86400,days:{0:{isOpened:state().opened.includes(id)?1:0}}});
@@ -63,7 +83,7 @@ const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
     else if(query.startsWith('rewards_calendar&action=open')){data.opened.push(id);response={rewards_calendar:{ok:true}};}
     else if(query==='promotions&a=show')response={promotions:{active:[{id:id*10+1,is_used:data.used.includes(id*10+1)?1:0},{id:id*10+2,price:0,is_used:data.used.includes(id*10+2)?1:0},{id:id*10+3,price:5,is_used:0},{id:id*10+4,price:0,is_used:1}]}};
     else if(query.startsWith('promotions&a=use&id=')){const gift=Number(query.split('id=')[1]);if(gift%10>2)throw Error('Paid/used gift');data.used.push(gift);response={promotion_changed:true};}
-    else if(query==='logoff&a=start'){data.switches.push('SI');response={};}
+    else if(query==='logoff&a=start'){const run=GM_getValue(runKey,null);navigationAttempt(run.phase==='return'?run.home.id:run.queue[run.index].id);data.switches.push('SI');response={};}
     else throw Error('Unexpected game query '+query);
     save(data);
     setTimeout(()=>{if(mode==='NI')Engine.communication.parseJSON(response);else parseInput(response);callback?.(response);},5);
@@ -125,10 +145,39 @@ const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
   assert.equal(await options.getByRole('combobox').inputValue(),'alpha:4');
   assert.equal(await options.getByLabel('Uruchamiaj automatycznie po nowej nagrodzie kalendarza',{exact:true}).isChecked(),true);
   assert.equal(await options.locator('.list input[type=checkbox]:checked').count(),2);
+  await options.getByLabel('Uruchamiaj automatycznie po nowej nagrodzie kalendarza',{exact:true}).uncheck();
+  await options.getByRole('combobox').selectOption('alpha:1');
+  await page.evaluate(()=>fixtureBreakNavigation());
+  await options.getByRole('button',{name:'Start',exact:true}).click();
+  await page.waitForFunction(()=>fixtureNavigation().attempts['switch:2']===1).catch(async error=>{
+   console.error('Navigation fixture:',await page.evaluate(()=>({url:location.href,run:GM_getValue('gogatki:gift:queue:v1:pl:123:run',null),navigation:fixtureNavigation(),state:fixtureState()})));throw error;
+  });
+  assert.equal(await page.evaluate(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null).running),true);
+  const retryDue=()=>page.evaluate(()=>{
+   const key='gogatki:gift:queue:v1:pl:123:run',run=GM_getValue(key,null);run.navigation.nextAttemptAt=Date.now()-1;GM_setValue(key,run);
+  });
+  await retryDue();
+  await page.waitForFunction(()=>fixtureNavigation().attempts['switch:2']===2);
+  assert.equal(await page.evaluate(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null).running),true);
+  assert.equal(await page.evaluate(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null).results.length),1);
+  await retryDue();
+  if(mode==='NI'){
+   await page.waitForFunction(()=>window.Engine?.hero?.d?.id===2&&window.Engine.allInit===false);
+   await retryDue();
+  }
+  await page.waitForFunction(()=>fixtureNavigation().attempts['return:1']===1);
+  assert.equal(await page.evaluate(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null).phase),'return');
+  await retryDue();
+  await page.waitForFunction(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null).running===false);
+  const retries=await page.evaluate(()=>fixtureNavigation().attempts);
+  assert.equal(retries['switch:2'],3);assert.equal(retries['return:1'],2);
+  assert.deepEqual((await page.evaluate(()=>fixtureState())).used,[11,12,21,22],'no duplicate reward collection during retries');
+  assert.equal(await page.evaluate(()=>Number(window.Engine?.hero?.d?.id??window.hero?.id)),1);
+  await page.locator('#standalone-free-gift').click({button:'right'});
   await page.setViewportSize({width:320,height:300});await page.waitForTimeout(150);
   const bounds=await options.boundingBox();assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=321&&bounds.y+bounds.height<=301);
   assert.deepEqual(errors,[]);
-  console.log(mode+': PASS — rzeczywisty loader i dock, PPM, wybór 25+, kalendarz i Gift, automatyczny start, powrót na główną postać, brak zapętlenia, zapis ustawień, mały ekran bez aktualizacji panelu.');
+  console.log(mode+': PASS — loader i dock, PPM, automat, powrót na główną postać, ponowienia po błędzie i zawieszonej blokadzie logoff, zachowany postęp, mały ekran bez aktualizacji panelu.');
   await context.close();
  }
  await browser.close();
