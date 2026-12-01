@@ -1,4 +1,4 @@
-// Gift 1.2.3 — natywna lista postaci i obsługa niedostępnego publicznego API.
+// Gift 1.2.4 — przywrócony sposób pobierania postaci z działającej wersji 1.2.1.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -302,6 +302,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         return { result, promotionsClaimed };
     }
     const MIN_LEVEL = 25;
+    const GIFT_VERSION = '1.2.4';
     const SWITCH_RETRY_DELAY = 15000;
     const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
     const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
@@ -672,7 +673,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             input[type=checkbox]{appearance:none;display:grid;place-content:center;flex:none;width:14px;height:14px;margin:0;background:#171b20;border:1px solid #668298;border-radius:2px}
             input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border-left:2px solid #12c9bd;border-bottom:2px solid #12c9bd;transform:rotate(-45deg) translateY(-1px)}
             .status,.log{overflow-wrap:anywhere;white-space:pre-line}.status{margin-top:7px}.log{font-size:11px;max-height:130px;overflow:auto}summary{cursor:pointer;color:#b1c0cb}details{margin-top:7px}
-        </style><section aria-label="Gift — kolejka postaci"><header>Gift — kolejka postaci<button type="button" class="close" aria-label="Zamknij opcje Gift"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header><main>
+        </style><section aria-label="Gift — kolejka postaci"><header>Gift ${GIFT_VERSION} — kolejka postaci<button type="button" class="close" aria-label="Zamknij opcje Gift"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header><main>
             <div class="hint">Kalendarz i darmowe pakiety z aktualności. Wybierz postacie ze wszystkich światów; wymagany 25 poziom.</div>
             <div class="tools"><button type="button" class="reload">Wczytaj postacie</button><button type="button" class="all">Wszystkie</button><button type="button" class="none">Żadna</button></div>
             <input class="search" type="search" aria-label="Szukaj postaci lub świata" placeholder="Szukaj postaci lub świata"><div class="count"></div><div class="list"></div>
@@ -770,27 +771,36 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
                         onRetry:(error, delay) => status(`${error.message} Ponawiam za ${delay / 1000} s.${chars.length ? ' Poprzednia lista pozostaje dostępna.' : ''}`),
                         request:async signal => {
                             checkAccount();
-                            const native = nativeCharacters();
-                            if (native.length) return native;
                             const token = cookie('hs3');
-                            if (!token) throw Error('Sesja gry nie jest jeszcze gotowa.');
+                            if (!token) {
+                                const fallback = nativeCharacters();
+                                if (fallback.length) return fallback;
+                                throw Error('Sesja gry nie jest jeszcze gotowa.');
+                            }
                             const abort = new AbortController(), cancel = () => abort.abort();
                             signal.addEventListener('abort', cancel, {once:true});
                             const timer = setTimeout(() => abort.abort(), 15000);
                             try {
-                                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(token)}`, {credentials:'include',cache:'no-store',signal:abort.signal});
+                                // Keep the request options from 1.2.1. Forcing no-store adds
+                                // Cache-Control/Pragma headers absent from the original request.
+                                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(token)}`, {credentials:'include',signal:abort.signal});
                                 if (!response.ok) {
                                     // The game's own list may have arrived while the API request was pending.
                                     const fallback = nativeCharacters();
                                     if (fallback.length) return fallback;
                                     const error = Error(response.status === 404
-                                        ? 'API listy postaci zwraca HTTP 404. Otwórz standardowy wybór postaci w grze i ponów wczytywanie.'
-                                        : `Nie udało się pobrać postaci (HTTP ${response.status}).`);
+                                        ? `Gift ${GIFT_VERSION}: API listy postaci zwraca HTTP 404. Otwórz standardowy wybór postaci w grze i ponów wczytywanie.`
+                                        : `Gift ${GIFT_VERSION}: nie udało się pobrać postaci (HTTP ${response.status}).`);
                                     if (response.status === 404) error.retryable = false;
                                     throw error;
                                 }
                                 const data = await response.json(); checkAccount(); return data;
                             } catch (error) {
+                                checkAccount();
+                                if (!signal.aborted && error.retryable !== false) {
+                                    const fallback = nativeCharacters();
+                                    if (fallback.length) return fallback;
+                                }
                                 if (abort.signal.aborted && !signal.aborted) throw Error('Przekroczono czas pobierania postaci.');
                                 throw error;
                             } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }

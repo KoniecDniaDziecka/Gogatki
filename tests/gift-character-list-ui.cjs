@@ -54,7 +54,7 @@ const chars=[{id:1,nick:'Pierwsza',world:'alpha',lvl:100,prof:'w'},{id:2,nick:'D
   assert.equal(await options.getByRole('combobox').inputValue(),'alpha:4');
   assert.equal(new URL(requests[0]).searchParams.get('hs3'),'fixture-old');
   assert.equal(new URL(requests[2]).searchParams.get('hs3'),'fixture-new','auth cookie reread on each attempt');
-  assert.equal((await page.evaluate(()=>fixtureFetch)).every(request=>request.cache==='no-store'&&request.credentials==='include'),true);
+  assert.equal((await page.evaluate(()=>fixtureFetch)).every(request=>request.cache===undefined&&request.credentials==='include'),true);
   assert.equal(requests.every(url=>Array.from(new URL(url).searchParams.keys()).join(',')==='hs3'),true);
   const reload=options.getByRole('button',{name:'Wczytaj postacie',exact:true});
   const idle=()=>page.waitForFunction(()=>!document.getElementById('gogatki-gift-options').shadowRoot.querySelector('.reload').disabled);
@@ -72,7 +72,7 @@ const chars=[{id:1,nick:'Pierwsza',world:'alpha',lvl:100,prof:'w'},{id:2,nick:'D
   assert.equal(await options.getByRole('combobox').inputValue(),'alpha:4');
   await page.evaluate(chars=>localStorage.setItem('Margonem',JSON.stringify({charlist:{123:chars.map(char=>[char.id,char.nick,char.world,char.lvl,char.prof]),999:[{...chars[0],nick:'Obce konto'}]}})),chars);
   plan=['404'];before=requests.length;await reload.click();await idle();
-  assert.equal(requests.length,before,'native game list avoids the failing API entirely');
+  assert.equal(requests.length-before,1,'original API request falls back to native game list on 404');
   assert.equal(await options.getByLabel('Druga (25m)',{exact:true}).isChecked(),true);
   assert.equal(await options.getByRole('combobox').inputValue(),'alpha:4');
   assert.equal(await options.getByText('Obce konto',{exact:false}).count(),0);
