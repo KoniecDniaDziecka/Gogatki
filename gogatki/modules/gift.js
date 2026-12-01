@@ -1,4 +1,4 @@
-// Gift 1.0.19 — okienko odbioru nagród na środku ekranu.
+// Gift 1.2.0 — automatyczna kolejka nagród i powrót na główną postać; opcje po PPM.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -173,16 +173,272 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             // Discover a newly started event once; never poll the server while it is inactive.
             if (!calendarChecked && !busy && game.calendarActive?.() === true) void run(refreshCalendar);
         }
+        async function collectBatch(options) {
+            if (busy) throw Error('Gift kończy poprzednią operację. Spróbuj za chwilę.');
+            busy = true; view.busy(true);
+            try { return await collectRewards(game, { ...options, observeCalendar, observePromotions }); }
+            finally { busy = false; view.busy(false); }
+        }
+        function calendarReward() {
+            if (game.calendarActive?.() !== true) return null;
+            const day = availableCalendarDay(calendarState, game.worldTime());
+            return day === null ? null : {key:`${calendarState.start_ts}:${day}`, day};
+        }
         return { check, accept, acceptAll, observeCalendar, observePromotions, observeNotices,
-            invalidateNews, updateCalendarAvailability, pollRewards };
+            invalidateNews, updateCalendarAvailability, pollRewards, collectBatch, calendarReward, isBusy: () => busy };
     }
+    function normalizeChars(data) {
+        if (!Array.isArray(data) || !data.length) throw Error('API zwróciło pustą listę postaci. Spróbuj ponownie.');
+        const chars = data.map(char => ({ id: Number(char.id), nick: String(char.nick ?? ''),
+            world: String(char.world ?? '').toLowerCase(), lvl: Number(char.lvl) || 0, prof: String(char.prof ?? '') }));
+        if (chars.some(char => !Number.isSafeInteger(char.id) || char.id <= 0 || !/^[a-z0-9-]+$/.test(char.world) || !char.nick)) {
+            throw Error('Nieznany format listy postaci.');
+        }
+        return [...new Map(chars.map(char => [`${char.world}:${char.id}`, char])).values()]
+            .sort((a, b) => a.world.localeCompare(b.world) || b.lvl - a.lvl || a.nick.localeCompare(b.nick));
+    }
+    async function collectRewards(game, { signal, assert, progress = () => {}, observeCalendar = () => {}, observePromotions = () => {} }) {
+        const request = async (query, key) => {
+            assert();
+            if (signal.aborted) throw Error('Przerwano kolejkę.');
+            const response = await game.request(query, key, signal);
+            assert();
+            if (signal.aborted) throw Error('Przerwano kolejkę.');
+            return response;
+        };
+        let result = 'brak dzisiejszej nagrody';
+        // Gift knows when the calendar is inactive; do not trigger the game's inactive-event alert.
+        if (game.calendarActive() === true) {
+            progress('sprawdzam kalendarz…');
+            const data = await request('rewards_calendar&action=show', 'rewards_calendar');
+            const calendar = data.rewards_calendar;
+            if (!calendar?.days || calendar.start_ts == null || calendar.end_ts == null) throw Error('Nieprawidłowa odpowiedź kalendarza.');
+            observeCalendar(calendar);
+            const now = game.worldTime();
+            const day = availableCalendarDay(calendar, now);
+            if (day !== null && game.calendarActive() === true) {
+                progress('odbieram dzisiejsze okienko…');
+                await request('rewards_calendar&action=open&day_no=' + day, 'rewards_calendar');
+                const confirmation = (await request('rewards_calendar&action=show', 'rewards_calendar')).rewards_calendar;
+                const opened = confirmation?.days?.[String(day - 1)]?.isOpened;
+                if (Number(confirmation?.start_ts) !== Number(calendar.start_ts) || ![true, 1, '1'].includes(opened)) {
+                    throw Error('Brak potwierdzenia odbioru kalendarza. Pozostaję na tej postaci.');
+                }
+                observeCalendar(confirmation); game.clearNotice('rewards-calendar-icon'); result = 'odebrano';
+            } else if (calendarWindowOpen(calendar, now)) result = 'już odebrane';
+        }
+        progress('sprawdzam darmowe pakiety z aktualności…');
+        let promotions = await request('promotions&a=show', 'promotions');
+        const gifts = [...new Map(freePromotions(promotions).map(item => [String(item.id), item])).values()];
+        let promotionsClaimed = 0;
+        for (const gift of gifts) {
+            // Recheck price and availability in the last authoritative response before each use.
+            if (!freePromotions(promotions).some(item => String(item.id) === String(gift.id))) continue;
+            progress(`odbieram darmowy pakiet ${promotionsClaimed + 1}/${gifts.length}…`);
+            await request('promotions&a=use&id=' + encodeURIComponent(gift.id), 'promotion_changed');
+            promotions = await request('promotions&a=show', 'promotions');
+            const remaining = promotions.promotions?.active?.find(item => String(item.id) === String(gift.id));
+            // Also validates that the full show response is present, even when the item disappears.
+            freePromotions(promotions);
+            if (remaining && ![true, 1, '1'].includes(remaining.is_used)) {
+                throw Error('Brak potwierdzenia odbioru pakietu z aktualności. Pozostaję na tej postaci.');
+            }
+            promotionsClaimed += 1;
+        }
+        observePromotions(promotions.promotions);
+        game.clearNotice('news-icon');
+        return { result, promotionsClaimed };
+    }
+    const MIN_LEVEL = 25;
+    const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
+    const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
+    function tabIdentity(win) {
+        // A temporary tab-local marker survives navigation between Margonem worlds.
+        // It contains only a random ID; preserve the existing name and restore it afterwards.
+        const prefix = '\n__gogatki_gift_queue__=';
+        const existing = /\n__gogatki_gift_queue__=([a-zA-Z0-9-]+)$/.exec(String(win.name));
+        const id = existing?.[1] ?? uuid();
+        const suffix = prefix + id;
+        return { id,
+            bind() {
+                const name = String(win.name);
+                if (!name.endsWith(suffix)) win.name = name + suffix;
+            },
+            release() {
+                const name = String(win.name);
+                if (name.endsWith(suffix)) win.name = name.slice(0, -suffix.length);
+            }
+        };
+    }
+    function warsawDate(time = Date.now()) {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit'
+        }).formatToParts(new Date(time));
+        const value = type => parts.find(part => part.type === type).value;
+        return `${value('year')}-${value('month')}-${value('day')}`;
+    }
+
+    class BatchRunner {
+        constructor({ store, adapter, tabId, now = Date.now, notify = () => {} }) {
+            Object.assign(this, { store, adapter, tabId, now, notify });
+            this.pageId = uuid();
+            this.busy = false;
+            this.controller = null;
+        }
+
+        state() { return this.store.get('run', null); }
+
+        save(state) {
+            state.updatedAt = this.now();
+            this.store.set('run', state);
+            this.notify(state.message);
+        }
+
+        guard(run) {
+            const latest = this.state();
+            const lease = this.store.get('lease', null);
+            if (!latest?.running || latest.id !== run.id || latest.tabId !== this.tabId || this.controller?.signal.aborted) {
+                throw new Error('Przerwano kolejkę.');
+            }
+            if (lease?.pageId !== this.pageId || lease.until <= this.now()) throw new Error('Kolejka działa już w innej karcie.');
+            if (run.date !== warsawDate(this.now())) throw new Error('Zmienił się dzień. Uruchom nową kolejkę.');
+            const current = this.adapter.context();
+            if (current.account !== run.account) throw new Error('Zmieniono konto. Kolejka zatrzymana.');
+            return current;
+        }
+
+        assertTarget(run) {
+            const current = this.guard(run);
+            const target = run.queue[run.index];
+            if (current.id !== target.id || current.world !== target.world) {
+                throw new Error('Zmieniono postać poza kolejką. Kolejka zatrzymana.');
+            }
+        }
+
+        release() {
+            if (this.store.get('lease', null)?.pageId === this.pageId) this.store.set('lease', null);
+        }
+
+        stop(message = 'Zatrzymano. Możesz uruchomić nową kolejkę.') {
+            const run = this.state();
+            if (run?.running) this.save({ ...run, running: false, message });
+            this.controller?.abort();
+            this.release();
+        }
+
+        async start(queue, {home = null, source = 'manual', calendarEvent = null} = {}) {
+            if (this.busy || this.state()?.running) throw new Error('Kolejka już działa. Użyj Stop, aby ją przerwać.');
+            if (!queue.length) throw new Error('Zaznacz przynajmniej jedną postać.');
+            queue = queue.filter(eligible);
+            if (!queue.length) throw new Error('Brak wybranych postaci z co najmniej 25 poziomem.');
+            const current = this.adapter.context();
+            // Obecna postać jako pierwsza, jeżeli została wybrana.
+            const ordered = [...queue].sort((a, b) => Number(b.id === current.id && b.world === current.world) - Number(a.id === current.id && a.world === current.world));
+            this.save({
+                id: uuid(), tabId: this.tabId, account: current.account, date: warsawDate(this.now()),
+                queue: ordered, home, source, calendarEvent, index: 0, results: [], running: true, phase: 'ready', message: 'Uruchamiam kolejkę…'
+            });
+            await this.drive(true);
+        }
+
+        async drive(allowNavigation = false) {
+            if (this.busy || this.adapter.isBusy?.()) return;
+            let run = this.state();
+            if (!run?.running || run.tabId !== this.tabId) return;
+            const current = this.adapter.context();
+            const target = run.phase === 'return' ? run.home : run.queue[run.index];
+            if (run.index < run.queue.length && !target) return;
+            if (!allowNavigation && target && (run.phase === 'return' || eligible(target)) && (target.id !== current.id || target.world !== current.world)) return;
+            const lease = this.store.get('lease', null);
+            if (lease && lease.pageId !== this.pageId && lease.until > this.now()) return;
+            this.busy = true;
+            this.controller = new AbortController();
+            this.store.set('lease', { pageId: this.pageId, until: this.now() + 30000 });
+            const heartbeat = setInterval(() => {
+                try {
+                    this.guard(run);
+                    this.store.set('lease', { pageId: this.pageId, until: this.now() + 30000 });
+                } catch { this.controller?.abort(); }
+            }, 5000);
+            try {
+                while (run.index < run.queue.length) {
+                    const context = this.guard(run);
+                    const char = run.queue[run.index];
+                    const isCurrent = char.world === context.world && char.id === context.id;
+                    const level = isCurrent && Number.isFinite(context.lvl) ? context.lvl : char.lvl;
+                    if (!eligible({ lvl: level })) {
+                        run.results.push({ ...char, result: 'pominięto — poziom poniżej 25' });
+                        run.index += 1;
+                        run.phase = 'ready';
+                        run.message = `${char.nick} (${char.world}): pominięto — wymagany 25 poziom.`;
+                        this.save(run);
+                        allowNavigation = true;
+                        continue;
+                    }
+                    if (char.world !== context.world || char.id !== context.id) {
+                        if (!allowNavigation) throw new Error('Przelogowanie nie powiodło się. Spróbuj ponownie.');
+                        run.phase = 'switch';
+                        run.message = `Przelogowanie: ${char.nick} (${char.world})…`;
+                        this.save(run);
+                        // Stan jest zapisany przed zmianą strony. Kontynuuje tylko ta sama karta Tampermonkey.
+                        this.guard(run);
+                        await this.adapter.switchCharacter(char, this.controller.signal);
+                        return;
+                    }
+                    this.assertTarget(run);
+                    run.phase = 'collecting';
+                    const summary = await this.adapter.collect({
+                        signal: this.controller.signal,
+                        assert: () => this.assertTarget(run),
+                        progress: text => {
+                            this.assertTarget(run);
+                            run.message = `${run.index + 1}/${run.queue.length}: ${char.nick} (${char.world}) — ${text}`;
+                            this.save(run);
+                        }
+                    });
+                    this.assertTarget(run);
+                    run.results.push({ ...char, ...summary });
+                    run.index += 1;
+                    run.phase = 'ready';
+                    run.message = `${char.nick} (${char.world}): kalendarz — ${summary.result}; darmowe pakiety — ${summary.promotionsClaimed}. Postęp ${run.index}/${run.queue.length}.`;
+                    this.save(run);
+                    allowNavigation = true;
+                }
+                const context = this.guard(run);
+                if (run.home && (run.home.id !== context.id || run.home.world !== context.world)) {
+                    run.phase = 'return';
+                    run.message = `Nagrody odebrane. Wracam na główną postać: ${run.home.nick} (${run.home.world})…`;
+                    this.save(run);
+                    this.guard(run);
+                    await this.adapter.switchCharacter(run.home, this.controller.signal);
+                    return;
+                }
+                run.running = false;
+                run.phase = 'done';
+                run.message = `Gotowe: ${run.results.filter(item => item.result === 'odebrano').length} okienek kalendarza, ${run.results.reduce((sum, item) => sum + (item.promotionsClaimed ?? 0), 0)} darmowych pakietów, ${run.results.length} sprawdzonych postaci.`;
+                if (run.home) run.message += ` Powrót: ${run.home.nick} (${run.home.world}).`;
+                this.save(run);
+            } catch (error) {
+                const latest = this.state();
+                if (latest?.id === run.id && latest.running && this.store.get('lease', null)?.pageId === this.pageId) {
+                    this.save({ ...latest, running: false, phase: 'error', message: error.message });
+                }
+            } finally {
+                clearInterval(heartbeat);
+                this.release();
+                this.busy = false;
+            }
+        }
+    }
+
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller }; return;
+        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars, tabIdentity }; return;
     }
     if (window.top !== window.self || window.__standaloneFreeGift) return;
     window.__standaloneFreeGift = true;
-    let pending = null, panel, checked = false, readySince = null, api;
+    let pending = null, panel, checked = false, readySince = null, api, queue, view;
     let refreshClaimView = () => {};
+    let resetCharacterView = () => {};
 
     const heroId = () => String(window.Engine?.hero?.d?.id || window.hero?.id || '');
     let character;
@@ -197,29 +453,37 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             return !!icon && !icon.hidden && window.getComputedStyle(icon).display !== 'none';
         },
         clearNotice: key => window.Engine?.widgetManager?.updateOneWidgetServerNoticeProcedure?.(key, false),
-        request(query, key) {
+        request(query, key, signal) {
             return new Promise((resolve, reject) => {
+                if (signal?.aborted) return reject(Error('Przerwano kolejkę.'));
                 if (heroId() !== character) return reject(Error('Zmieniono postać. Odśwież grę.'));
                 if (pending) return reject(Error('Poprzednie żądanie jeszcze trwa.'));
                 const lock = window.Engine?.lock || window.g?.lock;
                 if (lock?.check?.('battle') || lock?.check?.('logoff')) return reject(Error('Poczekaj na koniec walki lub wylogowania.'));
+                const abort = () => {
+                    if (pending === entry) pending = null;
+                    entry.cleanup(); reject(Error('Przerwano kolejkę.'));
+                };
                 const entry = { key, resolve, reject, timer: setTimeout(() => {
                     if (pending === entry) pending = null;
+                    entry.cleanup();
                     reject(Error('Brak odpowiedzi gry. Sprawdź nagrody przed ponowną próbą.'));
                 }, 15000) };
+                entry.cleanup = () => { clearTimeout(entry.timer); signal?.removeEventListener('abort', abort); };
+                signal?.addEventListener('abort', abort, {once:true});
                 pending = entry;
                 try { window._g(query, data => {
                     // Some engine builds bypass the public parser. Their _g callback still returns the response.
                     if (pending !== entry || !data || typeof data !== 'object') return;
                     const detail = data.error || data.alert || data.warning || (data.e === 'error' ? 'Gra odrzuciła operację.' : null);
                     if (!detail && !Object.hasOwn(data, key)) return;
-                    pending = null; clearTimeout(entry.timer);
+                    pending = null; entry.cleanup();
                     if (detail) return reject(Error(typeof detail === 'string' ? detail : JSON.stringify(detail)));
                     const response = { ...data };
                     delete data[key];
                     resolve(response);
                 }); }
-                catch (error) { pending = null; clearTimeout(entry.timer); reject(error); }
+                catch (error) { pending = null; entry.cleanup(); reject(error); }
             });
         }
     };
@@ -234,7 +498,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             const promotionChanged = data && Object.hasOwn(data, 'promotion_changed');
             if (data && typeof data === 'object') {
                 if (pending && (Object.hasOwn(data, pending.key) || data.e === 'error' || data.error)) {
-                    entry = pending; pending = null; clearTimeout(entry.timer);
+                    entry = pending; pending = null; entry.cleanup();
                     const detail = data.error || data.alert || data.warning || (data.e === 'error' ? 'Gra odrzuciła operację.' : null);
                     if (detail) error = Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
                     response = { ...data };
@@ -256,6 +520,205 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             return result;
         }
         wrapped.freeGiftHook = true; owner[name] = wrapped;
+    }
+    function mountQueue(anchor) {
+        const cookie = name => {
+            const value = document.cookie.split(';').map(part => part.trim()).find(part => part.startsWith(name + '='));
+            return value ? decodeURIComponent(value.slice(name.length + 1)) : '';
+        };
+        const context = () => {
+            const hero = window.Engine?.hero?.d ?? window.hero;
+            return { id:Number(hero?.id), lvl:Number(hero?.lvl), account:cookie('user_id'), world:window.location.hostname.split('.')[0] };
+        };
+        const suffix = window.location.hostname.endsWith('.margonem.pl') ? 'pl' : 'com';
+        const account = context().account;
+        const prefix = `gogatki:gift:queue:v1:${suffix}:${account}:`;
+        const store = { get:(name, fallback) => GM_getValue(prefix + name, fallback), set:(name, value) => GM_setValue(prefix + name, value) };
+        const settings = () => store.get('settings', {autoStart:false, homeKey:''});
+        const saveSettings = patch => store.set('settings', {...settings(), ...patch});
+        const identity = tabIdentity(window);
+        let batch = null, initError = '', loading = false, tabId = '', lastStatus = '';
+        let chars = store.get('chars', []), selected = new Set(store.get('selection', []));
+        const key = char => `${char.world}:${char.id}`;
+        const host = document.createElement('div'); host.id = 'gogatki-gift-options'; host.hidden = true;
+        host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;width:296px;max-width:calc(100vw - 12px);display:block';
+        const root = host.attachShadow({mode:'open'});
+        root.innerHTML = `<style>
+            :host([hidden]){display:none!important}*{box-sizing:border-box;text-shadow:none;-webkit-text-stroke:0}
+            section{background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif;max-height:var(--gift-options-height,calc(100dvh - 12px))}
+            header{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:#252b31;color:#12c9bd;font-weight:bold}
+            main{padding:9px;overflow:auto;max-height:calc(var(--gift-options-height,calc(100dvh - 12px)) - 30px)}button,input,select{font:inherit}
+            button{padding:4px 7px;border:1px solid #6d879a;border-radius:3px;background:#38566c;color:#c7d0d9;cursor:pointer}
+            button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
+            .close{border:0;background:transparent;color:#12c9bd;padding:2px;display:grid;place-items:center}.close svg{width:16px;height:16px}
+            .hint,.count{font-size:11px;color:#b1c0cb;margin:5px 0}.actions,.tools{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0}
+            .search,select{width:100%;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px;margin:5px 0}
+            .preferences{border-top:1px solid #668298;padding-top:6px;margin-top:8px}.home-label{display:block}
+            .list{max-height:200px;overflow:auto;overscroll-behavior:contain}.world{color:#12c9bd;font-weight:bold;margin:7px 0 3px}
+            label{display:flex;gap:6px;align-items:center;padding:4px 0;cursor:pointer}label.disabled{color:#b1c0cb;cursor:default}
+            input[type=checkbox]{appearance:none;display:grid;place-content:center;flex:none;width:14px;height:14px;margin:0;background:#171b20;border:1px solid #668298;border-radius:2px}
+            input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border-left:2px solid #12c9bd;border-bottom:2px solid #12c9bd;transform:rotate(-45deg) translateY(-1px)}
+            .status,.log{overflow-wrap:anywhere;white-space:pre-line}.status{margin-top:7px}.log{font-size:11px;max-height:130px;overflow:auto}summary{cursor:pointer;color:#b1c0cb}details{margin-top:7px}
+        </style><section aria-label="Gift — kolejka postaci"><header>Gift — kolejka postaci<button type="button" class="close" aria-label="Zamknij opcje Gift"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header><main>
+            <div class="hint">Kalendarz i darmowe pakiety z aktualności. Wybierz postacie ze wszystkich światów; wymagany 25 poziom.</div>
+            <div class="tools"><button type="button" class="reload">Wczytaj postacie</button><button type="button" class="all">Wszystkie</button><button type="button" class="none">Żadna</button></div>
+            <input class="search" type="search" aria-label="Szukaj postaci lub świata" placeholder="Szukaj postaci lub świata"><div class="count"></div><div class="list"></div>
+            <div class="preferences"><label><input class="auto" type="checkbox">Uruchamiaj automatycznie po nowej nagrodzie kalendarza</label>
+                <div class="hint">Używa zapisanego wyboru postaci, raz na dzień kalendarza. Gra musi być otwarta.</div>
+                <label class="home-label">Główna postać — powrót po odbiorze<select class="home" aria-label="Główna postać — powrót po odbiorze"><option value="">Bez powrotu</option></select></label>
+            </div>
+            <div class="actions"><button type="button" class="start">Start</button><button type="button" class="stop" disabled>Stop</button></div>
+            <div class="status" role="status" aria-live="polite">Wczytaj postacie, zaznacz wybrane i naciśnij Start.</div>
+            <details><summary>Wyniki kolejki</summary><div class="log"></div></details>
+        </main></section>`;
+        document.body.append(host);
+        const find = selector => root.querySelector(selector);
+        const status = text => { find('.status').textContent = text; };
+        const active = () => !!store.get('run', null)?.running;
+        const position = () => {
+            if (host.hidden) return;
+            const tile = anchor.getBoundingClientRect();
+            const belowSpace = Math.max(0, window.innerHeight - tile.bottom - 11), aboveSpace = Math.max(0, tile.top - 11);
+            const below = belowSpace >= aboveSpace;
+            // Constrain the dropdown to the free side of the tile so PPM remains reachable.
+            host.style.setProperty('--gift-options-height', Math.max(30, below ? belowSpace : aboveSpace) + 'px');
+            const rect = host.getBoundingClientRect();
+            host.style.left = Math.max(6, Math.min(tile.right - rect.width, window.innerWidth - rect.width - 6)) + 'px';
+            host.style.top = Math.max(6, Math.min(below ? tile.bottom + 5 : tile.top - rect.height - 5, window.innerHeight - rect.height - 6)) + 'px';
+        };
+        const count = () => { find('.count').textContent = `Wybrano ${chars.filter(char => eligible(char) && selected.has(key(char))).length} z ${chars.filter(eligible).length} postaci.`; };
+        const renderList = () => {
+            const search = find('.search').value.trim().toLocaleLowerCase('pl');
+            find('.list').replaceChildren(); let world = '';
+            for (const char of chars.filter(item => `${item.world} ${item.nick}`.toLocaleLowerCase('pl').includes(search))) {
+                if (char.world !== world) {
+                    world = char.world; const heading = document.createElement('div'); heading.className = 'world'; heading.textContent = world; find('.list').append(heading);
+                }
+                const label = document.createElement('label'), box = document.createElement('input');
+                box.type = 'checkbox'; box.checked = eligible(char) && selected.has(key(char)); box.dataset.ineligible = String(!eligible(char));
+                box.disabled = active() || !eligible(char); label.classList.toggle('disabled', !eligible(char));
+                box.addEventListener('change', () => {
+                    box.checked ? selected.add(key(char)) : selected.delete(key(char)); store.set('selection', [...selected]); count();
+                });
+                label.append(box, document.createTextNode(`${char.nick} (${char.lvl}${char.prof})${eligible(char) ? '' : ' — wymagany 25 poziom'}`));
+                find('.list').append(label);
+            }
+            const home = find('.home'); home.replaceChildren();
+            const none = document.createElement('option'); none.value = ''; none.textContent = 'Bez powrotu'; home.append(none);
+            for (const char of chars) {
+                const option = document.createElement('option'); option.value = key(char); option.textContent = `${char.nick} — ${char.world} (${char.lvl}${char.prof})`; home.append(option);
+            }
+            home.value = settings().homeKey || '';
+            find('.auto').checked = settings().autoStart === true;
+            count(); position();
+        };
+        function render() {
+            const run = store.get('run', null), running = !!run?.running;
+            if (!running || run.tabId !== identity.id) identity.release();
+            for (const name of ['reload','all','none']) find('.' + name).disabled = running || loading;
+            find('.start').disabled = running || loading || !batch || api.isBusy(); find('.stop').disabled = !running;
+            for (const box of root.querySelectorAll('.list input[type=checkbox]')) box.disabled = running || box.dataset.ineligible === 'true';
+            find('.home').disabled = running || loading;
+            find('.home').value = settings().homeKey || '';
+            find('.auto').checked = settings().autoStart === true;
+            const signature = run ? `${run.id}:${run.updatedAt}:${run.message}` : '';
+            if (signature !== lastStatus) {
+                status(run?.running && run.tabId !== tabId ? 'Kolejka działa w innej karcie.' : run?.message ?? 'Wybierz postacie i naciśnij Start.'); lastStatus = signature;
+            }
+            if (initError) status(initError);
+            find('.log').textContent = (run?.results ?? []).map(item => `${item.nick} (${item.world}): ${item.result}${item.promotionsClaimed === undefined ? '' : `; darmowe pakiety: ${item.promotionsClaimed}`}`).join('\n');
+            position(); refreshClaimView();
+        }
+        anchor.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); host.hidden = !host.hidden; render(); });
+        find('.close').onclick = () => { host.hidden = true; };
+        root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); host.hidden = true; } });
+        document.addEventListener('pointerdown', event => { if (!event.composedPath().includes(host) && !event.composedPath().includes(anchor)) host.hidden = true; });
+        find('.search').addEventListener('input', renderList);
+        find('.auto').addEventListener('change', () => { saveSettings({autoStart:find('.auto').checked}); });
+        find('.home').addEventListener('change', () => { saveSettings({homeKey:find('.home').value}); });
+        for (const [selector, value] of [['.all',true],['.none',false]]) find(selector).onclick = () => {
+            selected = new Set(value ? chars.filter(eligible).map(key) : []); store.set('selection', [...selected]); renderList();
+        };
+        find('.reload').onclick = async () => {
+            loading = true; render(); status('Pobieram postacie ze wszystkich światów…');
+            const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 15000);
+            try {
+                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(cookie('hs3'))}`, {credentials:'include',signal:abort.signal});
+                if (!response.ok) throw Error(`Nie udało się pobrać postaci (HTTP ${response.status}).`);
+                chars = normalizeChars(await response.json()); store.set('chars', chars);
+                selected = new Set([...selected].filter(id => chars.some(char => eligible(char) && key(char) === id)));
+                store.set('selection', [...selected]); renderList(); status('Zaznacz postacie i naciśnij Start.');
+            } catch (error) { status(error.message); }
+            finally { clearTimeout(timer); loading = false; render(); }
+        };
+        async function begin(automatic = false) {
+            if (!batch || api.isBusy() || batch.busy || active() || loading) return;
+            const selectedChars = chars.filter(char => eligible(char) && selected.has(key(char)));
+            if (!selectedChars.length) {
+                if (!automatic) status('Zaznacz przynajmniej jedną postać od 25 poziomu.');
+                return;
+            }
+            const config = settings(), reward = api.calendarReward();
+            if (automatic && (!config.autoStart || !reward || store.get('autoEvent', '') === reward.key)) return;
+            const home = config.homeKey ? chars.find(char => key(char) === config.homeKey) : null;
+            if (config.homeKey && !home) { status('Wczytaj postacie i wybierz ponownie główną postać.'); return; }
+            // Mark before starting; reloads, a manual Stop and returning to an unselected main
+            // character must not start another run for the same calendar reward.
+            if (reward) store.set('autoEvent', reward.key);
+            identity.bind();
+            await batch.start(selectedChars, {home, source:automatic ? 'auto' : 'manual', calendarEvent:reward?.key ?? null});
+            render();
+        }
+        find('.start').onclick = () => { void begin().catch(error => status(error.message)); render(); };
+        find('.stop').onclick = () => {
+            if (batch) batch.stop();
+            else { const run = store.get('run', null); if (run) store.set('run', {...run, running:false, message:'Zatrzymano kolejkę.'}); }
+            render();
+        };
+        async function initialize() {
+            if (!account) throw Error('Brak identyfikatora konta. Zaloguj się ponownie do gry.');
+            tabId = identity.id;
+            batch = new BatchRunner({ store, tabId, notify:text => {
+                if (!active()) identity.release();
+                status(text);
+            }, adapter:{
+                context, isBusy:() => api.isBusy(), collect:options => api.collectBatch(options),
+                async switchCharacter(char, signal) {
+                    if (signal.aborted) throw Error('Przerwano kolejkę.');
+                    const lock = window.Engine?.lock || window.g?.lock;
+                    if (lock?.check?.('battle') || lock?.check?.('logoff')) throw Error('Poczekaj na koniec walki lub wylogowania.');
+                    if (typeof window.Engine?.changePlayer?.changePlayerRequest === 'function') window.Engine.changePlayer.changePlayerRequest(char.id);
+                    else if (!window.Engine) {
+                        window._g('logoff&a=start');
+                        document.cookie = `mchar_id=${char.id};path=/;domain=.margonem.${suffix};SameSite=Lax${window.location.protocol === 'https:' ? ';Secure' : ''}`;
+                        await new Promise(resolve => setTimeout(resolve, 500));
+                        if (!signal.aborted) window.location.replace(`https://${char.world}.margonem.${suffix}/`);
+                    } else throw Error('Nie znaleziono mechanizmu zmiany postaci.');
+                }
+            }});
+            render();
+        }
+        void initialize().catch(error => { initError = error.message; render(); });
+        window.addEventListener('resize', position);
+        window.addEventListener('pagehide', () => { batch?.release(); batch?.controller?.abort(); host.remove(); }, {once:true});
+        renderList(); render();
+        return {active, tick() {
+            render();
+            const run = store.get('run', null);
+            if (!batch || batch.busy || api.isBusy()) return;
+            if (!run?.running) {
+                if (settings().autoStart === true) void begin(true).catch(error => status(error.message));
+                return;
+            }
+            if (run.tabId !== tabId) return;
+            const current = context(), target = run.phase === 'return' ? run.home : run.queue[run.index];
+            if (current.account !== account) { batch.stop('Zmieniono konto. Odśwież grę.'); return; }
+            if (run.date !== warsawDate()) { batch.stop('Zmienił się dzień. Uruchom nową kolejkę.'); return; }
+            if ((!target && run.index >= run.queue.length) || (target && ((run.phase !== 'return' && !eligible(target)) || (target.id === current.id && target.world === current.world)))) void batch.drive();
+            else if (run.phase === 'switch' || run.phase === 'return') {
+                if (Date.now() - run.updatedAt > 45000) batch.stop('Nie udało się zmienić postaci w ciągu 45 sekund. Uruchom kolejkę ponownie.');
+            } else batch.stop('Zmieniono postać poza kolejką. Uruchom kolejkę ponownie.');
+        }};
     }
     function mount() {
         const style = document.createElement('style');
@@ -296,7 +759,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             return '';
         }
         async function claimRewards() {
-            if (busy || claiming || !rewards.size || claimBlocked()) { updateButton(); return; }
+            if (busy || claiming || queue?.active() || !rewards.size || claimBlocked()) { updateButton(); return; }
             claiming = true; claimError.hidden = true; claimError.textContent = ''; updateButton();
             try { await api.acceptAll(); }
             finally { claiming = false; updateButton(); }
@@ -334,23 +797,24 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         }
         window.addEventListener('pagehide', () => { clearTimeout(noticeTimer); document.getElementById('gogatki-gift-notice')?.remove(); }, {once:true});
         function updateButton() {
-            const blocked = claimBlocked(), next = [rewards.size,busy,claiming,blocked].join(':');
+            const queueActive = !!queue?.active();
+            const blocked = claimBlocked(), next = [rewards.size,busy,claiming,blocked,queueActive].join(':');
             if (next === displayState) return;
             displayState = next;
             const available = rewards.size > 0 && blocked !== 'character' && blocked !== 'logoff';
             if (panel.dataset.reward !== String(available)) panel.dataset.reward = String(available);
-            button.title = available ? 'Gift — odbierz nagrody' : 'Gift';
+            button.title = (available ? 'Gift — odbierz nagrody' : 'Gift') + ' · PPM: wybór postaci i kolejka';
             button.setAttribute('aria-label', button.title);
-            button.disabled = busy || claiming || !available || !!blocked;
+            button.disabled = busy || claiming || queueActive || !available || !!blocked;
             button.setAttribute('aria-busy', String(busy || claiming));
-            claimHost.hidden = !available;
+            claimHost.hidden = !available || queueActive;
             claimButton.disabled = button.disabled;
             claimButton.textContent = claiming ? 'Odbieranie…' : 'Odbierz';
             claimButton.setAttribute('aria-busy', String(busy || claiming));
             claimHint.textContent = blocked === 'battle' ? 'Odbiór będzie możliwy po walce.' : 'Darmowa nagroda czeka na odbiór.';
         }
         refreshClaimView = updateButton;
-        const view = {
+        view = {
             status(text) { console.warn('[Gift]', text); claimError.textContent = text; claimError.hidden = false; },
             busy(value) { busy = value; updateButton(); notifyAvailable(); },
             remove(kind) { rewards.delete(kind); pendingNotices.delete(kind); updateButton(); },
@@ -360,6 +824,11 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             }
         };
         api = controller(game, view);
+        resetCharacterView = () => {
+            rewards.clear(); pendingNotices.clear(); claimError.hidden = true;
+            api = controller(game, view); updateButton();
+        };
+        queue = mountQueue(panel);
         button.onclick = () => { void claimRewards(); };
         updateButton();
     }
@@ -375,13 +844,17 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             (window.g?.init == null || window.g.init > 4);
         const lock = window.Engine?.lock || window.g?.lock;
         if (!ready || lock?.check?.('battle') || lock?.check?.('logoff')) { readySince = null; return; }
+        if (heroId() !== character && !pending && !api.isBusy()) {
+            character = heroId(); checked = false; readySince = null; resetCharacterView();
+        }
         if (!checked) {
             readySince ??= Date.now();
             if (Date.now() - readySince < 300) return;
             checked = true;
             void api.check();
         } else if (heroId() === character) {
-            api.pollRewards();
+            queue?.tick();
+            if (!queue?.active()) api.pollRewards();
         }
     }, 100);
     window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
