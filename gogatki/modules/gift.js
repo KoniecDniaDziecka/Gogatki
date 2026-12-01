@@ -1,4 +1,4 @@
-// Gift 1.2.1 — ponawianie przerwanego przelogowania i powrotu na główną postać.
+// Gift 1.2.2 — odporne wczytywanie listy postaci z ponawianiem i zachowaniem wyboru.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -196,6 +196,32 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         }
         return [...new Map(chars.map(char => [`${char.world}:${char.id}`, char])).values()]
             .sort((a, b) => a.world.localeCompare(b.world) || b.lvl - a.lvl || a.nick.localeCompare(b.nick));
+    }
+    function waitForCharacters(ms, signal) {
+        return new Promise((resolve, reject) => {
+            if (signal?.aborted) return reject(Error('Anulowano pobieranie postaci.'));
+            const abort = () => { clearTimeout(timer); signal.removeEventListener('abort', abort); reject(Error('Anulowano pobieranie postaci.')); };
+            const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+            signal?.addEventListener('abort', abort, {once:true});
+        });
+    }
+    async function fetchCharacters({request, cached = [], signal, onAttempt = () => {}, onRetry = () => {}, wait = waitForCharacters}) {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            if (signal?.aborted) throw Error('Anulowano pobieranie postaci.');
+            onAttempt(attempt);
+            try {
+                const chars = normalizeChars(await request(signal));
+                if (signal?.aborted) throw Error('Anulowano pobieranie postaci.');
+                // A shortened response may be transient; confirm it before replacing the cache.
+                if (chars.length < cached.length && attempt < 3) throw Error('API zwróciło krótszą listę postaci.');
+                return chars;
+            } catch (error) {
+                if (signal?.aborted || error.retryable === false || attempt === 3) throw error;
+                const delay = attempt === 1 ? 2000 : 5000;
+                onRetry(error, delay);
+                await wait(delay, signal);
+            }
+        }
     }
     async function collectRewards(game, { signal, assert, progress = () => {}, observeCalendar = () => {}, observePromotions = () => {} }) {
         const request = async (query, key) => {
@@ -476,7 +502,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars, tabIdentity }; return;
+        module.exports = { calendarDay, freePromotions, calendarWindowOpen, availableCalendarDay, controller, BatchRunner, collectRewards, normalizeChars, tabIdentity, fetchCharacters }; return;
     }
     if (window.top !== window.self || window.__standaloneFreeGift) return;
     window.__standaloneFreeGift = true;
@@ -581,13 +607,18 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         };
         const suffix = window.location.hostname.endsWith('.margonem.pl') ? 'pl' : 'com';
         const account = context().account;
+        // The game can expose hero data before its account cookie has arrived.
+        if (!account) return {active:() => false, tick(options) {
+            if (cookie('user_id')) { queue = mountQueue(anchor); queue.tick(options); }
+        }};
         const prefix = `gogatki:gift:queue:v1:${suffix}:${account}:`;
         const store = { get:(name, fallback) => GM_getValue(prefix + name, fallback), set:(name, value) => GM_setValue(prefix + name, value) };
         const settings = () => store.get('settings', {autoStart:false, homeKey:''});
         const saveSettings = patch => store.set('settings', {...settings(), ...patch});
         const identity = tabIdentity(window);
-        let batch = null, initError = '', loading = false, tabId = '', lastStatus = '';
-        let chars = store.get('chars', []), selected = new Set(store.get('selection', []));
+        let batch = null, initError = '', loading = false, tabId = '', lastStatus = '', characterRequest = null;
+        let chars = [], selected = new Set(store.get('selection', []));
+        try { const cached = store.get('chars', []); if (Array.isArray(cached) && cached.length) chars = normalizeChars(cached); } catch { /* Retry from the API without touching saved choices. */ }
         const key = char => `${char.world}:${char.id}`;
         const host = document.createElement('div'); host.id = 'gogatki-gift-options'; host.hidden = true;
         host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;width:296px;max-width:calc(100vw - 12px);display:block';
@@ -678,7 +709,10 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             find('.log').textContent = (run?.results ?? []).map(item => `${item.nick} (${item.world}): ${item.result}${item.promotionsClaimed === undefined ? '' : `; darmowe pakiety: ${item.promotionsClaimed}`}`).join('\n');
             position(); refreshClaimView();
         }
-        anchor.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); host.hidden = !host.hidden; render(); });
+        anchor.addEventListener('contextmenu', event => {
+            event.preventDefault(); event.stopPropagation(); host.hidden = !host.hidden; render();
+            if (!host.hidden && !chars.length && !active()) void loadCharacters();
+        });
         find('.close').onclick = () => { host.hidden = true; };
         root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); host.hidden = true; } });
         document.addEventListener('pointerdown', event => { if (!event.composedPath().includes(host) && !event.composedPath().includes(anchor)) host.hidden = true; });
@@ -688,18 +722,49 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         for (const [selector, value] of [['.all',true],['.none',false]]) find(selector).onclick = () => {
             selected = new Set(value ? chars.filter(eligible).map(key) : []); store.set('selection', [...selected]); renderList();
         };
-        find('.reload').onclick = async () => {
-            loading = true; render(); status('Pobieram postacie ze wszystkich światów…');
-            const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 15000);
-            try {
-                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(cookie('hs3'))}`, {credentials:'include',signal:abort.signal});
-                if (!response.ok) throw Error(`Nie udało się pobrać postaci (HTTP ${response.status}).`);
-                chars = normalizeChars(await response.json()); store.set('chars', chars);
-                selected = new Set([...selected].filter(id => chars.some(char => eligible(char) && key(char) === id)));
-                store.set('selection', [...selected]); renderList(); status('Zaznacz postacie i naciśnij Start.');
-            } catch (error) { status(error.message); }
-            finally { clearTimeout(timer); loading = false; render(); }
-        };
+        function loadCharacters() {
+            if (characterRequest || active()) return characterRequest?.promise;
+            const controller = new AbortController();
+            characterRequest = {controller, promise:null};
+            loading = true; render();
+            const promise = (async () => {
+                try {
+                    const checkAccount = () => {
+                        if (context().account !== account) { const error = Error('Zmieniono konto. Odśwież grę.'); error.retryable = false; throw error; }
+                    };
+                    const next = await fetchCharacters({cached:chars, signal:controller.signal,
+                        onAttempt:attempt => status(`Pobieram postacie ze wszystkich światów — próba ${attempt}/3…`),
+                        onRetry:(error, delay) => status(`${error.message} Ponawiam za ${delay / 1000} s.${chars.length ? ' Poprzednia lista pozostaje dostępna.' : ''}`),
+                        request:async signal => {
+                            checkAccount();
+                            const token = cookie('hs3');
+                            if (!token) throw Error('Sesja gry nie jest jeszcze gotowa.');
+                            const abort = new AbortController(), cancel = () => abort.abort();
+                            signal.addEventListener('abort', cancel, {once:true});
+                            const timer = setTimeout(() => abort.abort(), 15000);
+                            try {
+                                const response = await window.fetch(`https://public-api.margonem.${suffix}/account/charlist?hs3=${encodeURIComponent(token)}&t=${Date.now()}`, {credentials:'include',cache:'no-store',signal:abort.signal});
+                                if (!response.ok) throw Error(`Nie udało się pobrać postaci (HTTP ${response.status}).`);
+                                const data = await response.json(); checkAccount(); return data;
+                            } catch (error) {
+                                if (abort.signal.aborted && !signal.aborted) throw Error('Przekroczono czas pobierania postaci.');
+                                throw error;
+                            } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
+                        }
+                    });
+                    checkAccount();
+                    chars = next; store.set('chars', chars);
+                    // A temporarily missing character must not erase a saved checkbox or main character.
+                    selected = new Set(store.get('selection', [...selected]));
+                    renderList(); status('Lista postaci wczytana. Zaznacz postacie i naciśnij Start.');
+                } catch (error) {
+                    if (!controller.signal.aborted) status(`${error.message}${chars.length ? ' Wyświetlam ostatnią poprawną listę; zaznaczenia zostały zachowane.' : ' Spróbuj ponownie przyciskiem „Wczytaj postacie”.'}`);
+                } finally { loading = false; characterRequest = null; render(); }
+            })();
+            characterRequest.promise = promise;
+            return promise;
+        }
+        find('.reload').onclick = () => { void loadCharacters(); };
         async function begin(automatic = false) {
             if (!batch || api.isBusy() || batch.busy || active() || loading) return;
             const selectedChars = chars.filter(char => eligible(char) && selected.has(key(char)));
@@ -756,7 +821,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         }
         void initialize().catch(error => { initError = error.message; render(); });
         window.addEventListener('resize', position);
-        window.addEventListener('pagehide', () => { batch?.release(); batch?.controller?.abort(); host.remove(); }, {once:true});
+        window.addEventListener('pagehide', () => { characterRequest?.controller.abort(); batch?.release(); batch?.controller?.abort(); host.remove(); }, {once:true});
         renderList(); render();
         return {active, tick({ready = true} = {}) {
             render();
