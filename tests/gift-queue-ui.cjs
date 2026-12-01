@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const base=path.join(__dirname,'../gogatki');
 const sources=Object.fromEntries(['catalogue.json','dock.js','modules/gift.js'].map(file=>[file,fs.readFileSync(path.join(base,file),'utf8')]));
-const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
+const standalone=process.env.GIFT_STANDALONE==='1';
+const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js':'gogatki.user.js'),'utf8');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
  for(const mode of ['NI','SI']){
@@ -28,7 +29,9 @@ const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
    window.GM_getValue=(key,fallback)=>read('gm_'+encodeURIComponent(key),fallback);
    window.GM_setValue=(key,value)=>write('gm_'+encodeURIComponent(key),value);
    if(GM_getValue('gogatek:modules:v1',null)===null)GM_setValue('gogatek:modules:v1',{gift:true});
+   window.fixtureModuleDownloads=0;
    window.GM_xmlhttpRequest=options=>{
+    fixtureModuleDownloads++;
     const file=new URL(options.url).pathname.split('/gogatki/')[1];
     setTimeout(()=>options.onload({status:sources[file]?200:404,responseText:sources[file]||''}),0);
    };
@@ -95,10 +98,22 @@ const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
   await page.evaluate(()=>{window.name='margonem-game-window';});
   const tile=page.locator('#standalone-free-gift');await tile.waitFor();
   await page.waitForFunction(()=>document.getElementById('standalone-free-gift')?.dataset.reward==='true');
+  if(standalone){
+   assert.equal(await page.locator('#gogatek-panel').count(),0,'no Gogatki panel');
+   assert.equal(await page.evaluate(()=>typeof window.GogatkiRuntime),'undefined','registry is private');
+   assert.equal(await page.evaluate(()=>fixtureModuleDownloads),0,'no module or panel downloads');
+   const before=await tile.boundingBox();
+   await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();
+   await page.mouse.move(before.x+before.width/2-80,before.y+before.height/2-60,{steps:6});await page.mouse.up();
+   const moved=await tile.boundingBox();assert.ok(Math.abs(moved.x-before.x+80)<1&&Math.abs(moved.y-before.y+60)<1,'floating tile can be dragged');
+   assert.deepEqual((await page.evaluate(()=>fixtureState())).used,[],'drag does not claim rewards');
+   await page.reload();await page.waitForFunction(()=>document.getElementById('standalone-free-gift')?.dataset.reward==='true');
+   const restored=await tile.boundingBox();assert.ok(Math.abs(restored.x-moved.x)<1&&Math.abs(restored.y-moved.y)<1,'floating position survives reload');
+  }
   assert.equal(await page.locator('#gogatki-gift-options').isVisible(),false);
   await tile.click({button:'right'});
   const options=page.locator('#gogatki-gift-options');await options.waitFor({state:'visible'});
-  assert.ok(await tile.evaluate(node=>node.closest('#gogatki-tile-dock')!==null),'uses real dock tile');
+  assert.equal(await tile.evaluate(node=>node.closest('#gogatki-tile-dock')!==null),!standalone,standalone?'independent floating tile':'uses real dock tile');
   await options.getByRole('button',{name:'Wczytaj postacie',exact:true}).click();
   await options.getByText('Wybrano 0 z 3 postaci.',{exact:true}).waitFor();
   await options.getByRole('button',{name:'Wszystkie',exact:true}).click();
@@ -177,7 +192,7 @@ const loader=fs.readFileSync(path.join(base,'gogatki.user.js'),'utf8');
   await page.setViewportSize({width:320,height:300});await page.waitForTimeout(150);
   const bounds=await options.boundingBox();assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=321&&bounds.y+bounds.height<=301);
   assert.deepEqual(errors,[]);
-  console.log(mode+': PASS — loader i dock, PPM, automat, powrót na główną postać, ponowienia po błędzie i zawieszonej blokadzie logoff, zachowany postęp, mały ekran bez aktualizacji panelu.');
+  console.log(mode+': PASS — '+(standalone?'samodzielny userscript, przeciąganie i zapis pozycji':'loader i dock')+', PPM, automat, powrót na główną postać, ponowienia przelogowania, zachowany postęp i mały ekran.');
   await context.close();
  }
  await browser.close();
