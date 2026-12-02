@@ -1,4 +1,4 @@
-// Auto TP 1.0.7 — aktywacja przez panel Gogatków.
+// Auto TP 1.0.8 — pełne okno lub ikona w docku.
 GogatkiRuntime.register({
   id: 'auto-tp',
   name: 'Auto TP',
@@ -10,7 +10,7 @@ GogatkiRuntime.register({
   const defaults = { active: true, skipEnemyCheck: false, otherEnemy: false,
     removeItemAfterUse: true, closeEnemyLevelDiff: 13, fleeLevelDiff: 13,
     range: 5, build: 0, enemyClans: [], items: { afterBattle: 0, closeEnemy: 0, afterFlee: 0 },
-    collapsed: false, settings: true, x: null, y: 100 };
+    collapsed: false, x: null, y: 100 };
   const labels = { afterBattle: 'Użyj po walce', closeEnemy: 'Użyj przy wrogu', afterFlee: 'Użyj z ucieczką' };
   const battleEnded = f => f && (Number(f.endBattle) === 1 || Number(f.close) === 1);
 
@@ -223,7 +223,10 @@ GogatkiRuntime.register({
   function layout() {
     host.style.setProperty('--tile', tileSize() + 'px');
     root.querySelector('.panel').classList.toggle('collapsed', state.collapsed);
-    root.querySelector('.content').hidden = !state.settings || state.collapsed;
+    root.querySelector('.content').hidden = state.collapsed;
+    const control = root.querySelector('.gear');
+    control.title = state.collapsed ? 'Rozwiń Auto TP' : 'Zwiń do docku';
+    control.setAttribute('aria-label', control.title);
     clamp();
   }
   function refreshItems() {
@@ -264,10 +267,10 @@ GogatkiRuntime.register({
     const panel = node('section', { className: 'panel' });
     const header = node('header', {}, panel);
     node('strong', { textContent: 'Auto TP' }, header);
-    const settings = node('button', { className: 'gear', innerHTML: scrollIcon, title: 'LPM: ustawienia · PPM: zwiń', type: 'button' }, header);
-    settings.setAttribute('aria-label', 'Ustawienia Auto TP');
-    settings.onclick = () => anchored(() => { if (state.collapsed) state.collapsed = false; else state.settings = !state.settings; layout(); });
-    settings.oncontextmenu = e => { e.preventDefault(); anchored(() => { state.collapsed = !state.collapsed; layout(); }); };
+    const control = node('button', { className: 'gear', innerHTML: scrollIcon, type: 'button' }, header);
+    const togglePanel = () => anchored(() => { state.collapsed = !state.collapsed; layout(); });
+    control.onclick = togglePanel;
+    control.oncontextmenu = e => { e.preventDefault(); togglePanel(); };
     const content = node('div', { className: 'content' }, panel);
     for (const [kind, text] of Object.entries(labels)) {
       const label = node('label', { className: 'field', textContent: text }, content);
@@ -323,6 +326,7 @@ GogatkiRuntime.register({
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
     // Starting the module means it is enabled in Gogatki; ignore the old extra switch.
     state = { ...structuredClone(defaults), ...saved, active: true, items: { ...defaults.items, ...saved?.items } };
+    delete state.settings; // The former header-only view is no longer supported.
     if (!Array.isArray(state.enemyClans)) state.enemyClans = [];
     controller = createController(api, state, () => { persist(); if (root) refreshItems(); }, report);
     lastMap = map()?.id;
