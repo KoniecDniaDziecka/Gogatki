@@ -1,4 +1,4 @@
-// Gift 1.2.4 — przywrócony sposób pobierania postaci z działającej wersji 1.2.1.
+// Gift 1.2.5 — przesuwane okienko odbioru nagrody z zapisem pozycji.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -302,7 +302,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         return { result, promotionsClaimed };
     }
     const MIN_LEVEL = 25;
-    const GIFT_VERSION = '1.2.4';
+    const GIFT_VERSION = '1.2.5';
     const SWITCH_RETRY_DELAY = 15000;
     const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
     const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
@@ -917,7 +917,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         claimRoot.innerHTML = `<style>
             :host([hidden]){display:none!important}*{box-sizing:border-box;text-shadow:none;-webkit-text-stroke:0}
             section{width:100%;background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif;box-shadow:0 4px 16px #0006}
-            header{display:flex;align-items:center;justify-content:center;gap:7px;height:30px;background:#252b31;color:#12c9bd}
+            header{display:flex;align-items:center;justify-content:center;gap:7px;height:30px;background:#252b31;color:#12c9bd;cursor:grab;touch-action:none;user-select:none}header:active{cursor:grabbing}header:focus-visible{outline:2px solid #12c9bd;outline-offset:-2px}
             h2{margin:0;font:600 12px Arial,sans-serif}.icon svg{display:block;width:18px;height:18px}
             main{padding:10px;display:grid;gap:9px}p{margin:0;text-align:center}button{width:100%;min-height:28px;padding:5px 10px;border:1px solid #6d879a;border-radius:3px;background:#38566c;color:#c7d0d9;font:12px Arial,sans-serif;cursor:pointer}
             button:hover:not(:disabled){border-color:#12c9bd}button:focus-visible{outline:2px solid #12c9bd;outline-offset:2px}button:disabled{opacity:.55;cursor:default}
@@ -925,6 +925,63 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         </style><section role="dialog" aria-modal="false" aria-labelledby="gift-claim-title"><header><span class="icon">${button.querySelector('svg').outerHTML}</span><h2 id="gift-claim-title">Gift</h2></header><main><p data-hint aria-live="polite">Darmowa nagroda czeka na odbiór.</p><button type="button" data-claim>Odbierz</button><p class="error" data-error role="alert" hidden></p></main></section>`;
         const claimButton = claimRoot.querySelector('[data-claim]'), claimHint = claimRoot.querySelector('[data-hint]'), claimError = claimRoot.querySelector('[data-error]');
         document.body.append(claimHost);
+        const claimPositionKey = 'gogatki:gift:claim-position:v1';
+        const claimHeader = claimRoot.querySelector('header');
+        claimHeader.tabIndex = 0;
+        claimHeader.title = 'Przeciągnij, aby przesunąć. Strzałki przesuwają o 10 px.';
+        claimHeader.setAttribute('aria-label', 'Przesuń okno odbioru Gift');
+        let claimPosition = null, claimDrag = null;
+        try {
+            const saved = GM_getValue(claimPositionKey, null);
+            if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) claimPosition = {x:saved.x, y:saved.y};
+        } catch {}
+        function placeClaim() {
+            if (claimHost.hidden || !claimHost.isConnected) return;
+            const rect = claimHost.getBoundingClientRect();
+            const preferred = claimPosition || {x:(window.innerWidth - rect.width) / 2, y:(window.innerHeight - rect.height) / 2};
+            const x = Math.max(0, Math.min(preferred.x, window.innerWidth - rect.width));
+            const y = Math.max(0, Math.min(preferred.y, window.innerHeight - rect.height));
+            Object.assign(claimHost.style, {left:x+'px', top:y+'px', transform:'none'});
+        }
+        function saveClaimPosition() {
+            const rect = claimHost.getBoundingClientRect();
+            claimPosition = {x:rect.left, y:rect.top};
+            try { GM_setValue(claimPositionKey, claimPosition); } catch {}
+        }
+        claimHeader.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || claimDrag) return;
+            const rect = claimHost.getBoundingClientRect();
+            claimDrag = {id:event.pointerId, startX:event.clientX, startY:event.clientY, x:rect.left, y:rect.top, previous:claimPosition, moved:false};
+            claimHeader.setPointerCapture(event.pointerId);
+            event.preventDefault(); event.stopPropagation();
+        });
+        claimHeader.addEventListener('pointermove', event => {
+            if (!claimDrag || claimDrag.id !== event.pointerId) return;
+            const dx = event.clientX - claimDrag.startX, dy = event.clientY - claimDrag.startY;
+            if (!claimDrag.moved && Math.hypot(dx,dy) < 4) return;
+            claimDrag.moved = true;
+            claimPosition = {x:claimDrag.x + dx, y:claimDrag.y + dy};
+            placeClaim(); event.preventDefault();
+        });
+        function finishClaimDrag(event) {
+            if (!claimDrag || claimDrag.id !== event.pointerId) return;
+            const drag = claimDrag; claimDrag = null;
+            if (event.type === 'pointercancel') { claimPosition = drag.previous; placeClaim(); }
+            else if (drag.moved && !claimHost.hidden) saveClaimPosition();
+            if (claimHeader.hasPointerCapture(event.pointerId)) claimHeader.releasePointerCapture(event.pointerId);
+        }
+        for (const type of ['pointerup','pointercancel','lostpointercapture']) claimHeader.addEventListener(type, finishClaimDrag);
+        claimHeader.addEventListener('keydown', event => {
+            const delta = {ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]}[event.key];
+            if (!delta) return;
+            event.preventDefault(); event.stopPropagation();
+            const rect = claimHost.getBoundingClientRect();
+            claimPosition = {x:rect.left + delta[0], y:rect.top + delta[1]};
+            placeClaim(); saveClaimPosition();
+        });
+        const claimSizeObserver = new ResizeObserver(placeClaim);
+        claimSizeObserver.observe(claimHost);
+        window.addEventListener('resize', placeClaim);
         function claimBlocked() {
             if (heroId() !== character) return 'character';
             const lock = window.Engine?.lock || window.g?.lock;
@@ -939,7 +996,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             finally { claiming = false; updateButton(); }
         }
         claimButton.onclick = () => { void claimRewards(); };
-        window.addEventListener('pagehide', () => { refreshClaimView = () => {}; claimHost.remove(); }, {once:true});
+        window.addEventListener('pagehide', () => { refreshClaimView = () => {}; claimDrag = null; claimSizeObserver.disconnect(); window.removeEventListener('resize', placeClaim); claimHost.remove(); }, {once:true});
         const pendingNotices = new Set();
         let noticeTimer = null;
         function notifyAvailable() {
@@ -986,6 +1043,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
             claimButton.textContent = claiming ? 'Odbieranie…' : 'Odbierz';
             claimButton.setAttribute('aria-busy', String(busy || claiming));
             claimHint.textContent = blocked === 'battle' ? 'Odbiór będzie możliwy po walce.' : 'Darmowa nagroda czeka na odbiór.';
+            placeClaim();
         }
         refreshClaimView = updateButton;
         view = {
