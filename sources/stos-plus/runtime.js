@@ -1,0 +1,291 @@
+// Adapted from itemMerge in Dark-Sad Panel dodatków 6.2.4:
+// https://github.com/Sebastian00P/PanelDodatkow/blob/76693958cc96cc48d9f390b1c4b32e95cef8ab92/script.js
+// Gogatki panel, storage and parser adapter. The merging logic is shared with the extracted standalone version.
+(() => {
+    'use strict';
+    const page = unsafeWindow, doc = page.document;
+    const INSTANCE = '__gogatkiStosPlus', LEGACY_INSTANCE = '__gogatkiItemMergeStandalone', KEY = 'stos-plus:global:v1';
+    if (page.top !== page.self || page[INSTANCE]) return;
+    // Replace the earlier standalone instance; retain its marker to prevent
+    // a later standalone start from running the same automation twice.
+    if (typeof page[LEGACY_INSTANCE]?.destroy === 'function') page[LEGACY_INSTANCE].destroy();
+    let saved;
+    try { saved = GM_getValue(KEY, {}); } catch { saved = {}; }
+    const state = { automatic: true, toast: true, collapsed: true, right: 20, top: 140 };
+    for (const key of ['automatic', 'toast', 'collapsed']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
+    for (const key of ['right', 'top']) if (Number.isFinite(saved?.[key])) state[key] = saved[key];
+    const items = new Map(), deleted = new Set(), queue = new Set(), pending = new Set();
+    let disposed = false, busy = false, epoch = 0, hook = null, host = null, root = null;
+    let lastDepoAt = -Infinity, debounce = null, poll = null, toastTimer = null, toastHost = null;
+    let status = 'Gotowy — oczekiwanie na przedmioty z depozytu.', identity = null;
+    const heroId = () => String(page.Engine?.hero?.d?.id || page.hero?.id || '');
+    function save() { try { GM_setValue(KEY, { ...state }); } catch { report('Nie udało się zapisać ustawień.'); } }
+    function report(message) {
+        status = message;
+        if (root) { root.querySelector('[role=status]').textContent = message; root.querySelector('.gear').title = message; }
+    }
+    function notify(message) {
+        report(message);
+        if (!state.toast || !doc.body || disposed) return;
+        if (!toastHost) {
+            toastHost = doc.createElement('div'); toastHost.dataset.itemMergeToast = '';
+            toastHost.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;pointer-events:none;max-width:320px';
+            const shadow = toastHost.attachShadow({ mode: 'open' });
+            shadow.innerHTML = '<style>:host{all:initial;display:block}:host([hidden]){display:none!important}div{font:12px/1.4 Arial,sans-serif;color:#c7d0d9;background:#171b20;border:1px solid #668298;border-radius:4px;padding:8px;overflow-wrap:anywhere}</style><div role="status"></div>';
+            doc.body.append(toastHost);
+        }
+        toastHost.shadowRoot.querySelector('div').textContent = message;
+        toastHost.hidden = false;
+        page.clearTimeout(toastTimer);
+        toastTimer = page.setTimeout(() => { toastHost.hidden = true; }, 3500);
+    }
+    function statsOf(stat) {
+        const stats = {};
+        for (const part of String(stat || '').split(';')) {
+            if (!part) continue;
+            const i = part.indexOf('=');
+            stats[i < 0 ? part : part.slice(0, i)] = i < 0 ? true : part.slice(i + 1);
+        }
+        return stats;
+    }
+    function readEngineItem(id) {
+        try {
+            const object = page.Engine?.items?.getItemById?.(id) || page.g?.item?.[id];
+            if (!object) return null;
+            const d = object.d || object;
+            return { id: Number(id), loc: d.loc ?? object.loc, x: d.x ?? object.x, y: d.y ?? object.y,
+                st: d.st ?? object.st, tpl: d.tpl ?? object.tpl, stat: d.stat ?? object.stat, name: d.name ?? object.name };
+        } catch { return null; }
+    }
+    function getItem(id) { return deleted.has(id) ? null : items.get(id) || readEngineItem(id); }
+    function inBag(item) {
+        return item?.loc === 'g' && !Number(item.st || 0) && Number.isInteger(Number(item.x)) && Number(item.x) >= 0 &&
+            Number.isInteger(Number(item.y)) && Number(item.y) >= 0;
+    }
+    function info(item) {
+        if (!item) return null;
+        const stats = statsOf(item.stat), field = stats.amount !== undefined ? 'amount' : stats.ammo !== undefined ? 'ammo' : '';
+        const amount = Number(stats[field]), capacity = Number(stats.capacity), base = item.tpl ?? item.name;
+        if (!field || !base || !Number.isSafeInteger(Number(item.id)) || Number(item.id) <= 0 || !Number.isFinite(amount) || amount <= 0) return null;
+        const rest = String(item.stat || '').split(';').filter(part => part && !/^(amount|ammo)=/.test(part)).sort().join(';');
+        return { id: Number(item.id), key: `${base}|${field}|${rest}`, amount,
+            capacity: Number.isFinite(capacity) && capacity > 0 ? capacity : Infinity,
+            x: Number(item.x), y: Number(item.y), name: String(item.name || 'przedmiot') };
+    }
+    function bagItems() {
+        const map = new Map();
+        try {
+            const raw = page.Engine?.items?.fetchLocationItems?.('g');
+            const list = raw instanceof page.Map ? [...raw.values()] : Array.isArray(raw) ? raw : Object.values(raw || {});
+            for (const object of list) {
+                const id = Number(object?.id ?? object?.d?.id), item = readEngineItem(id);
+                if (item) map.set(id, item);
+            }
+        } catch { /* SI fallback below. */ }
+        for (const key of Object.keys(page.g?.item || {})) {
+            const id = Number(key), item = readEngineItem(id);
+            if (item) map.set(id, item);
+        }
+        for (const [id, item] of items) map.set(id, { ...map.get(id), ...item });
+        for (const id of deleted) map.delete(id);
+        return [...map.values()].filter(inBag);
+    }
+    function depoOpen() {
+        if (Date.now() - lastDepoAt < 10000) return true;
+        return [...doc.querySelectorAll('.depo, .depo-window, .depo-wnd, .window-depo, #depo')]
+            .some(node => node.getClientRects().length && page.getComputedStyle(node).visibility !== 'hidden');
+    }
+    function delay(ms) {
+        return new Promise(resolve => {
+            let timer;
+            const finish = () => { page.clearTimeout(timer); pending.delete(finish); resolve(); };
+            pending.add(finish); timer = page.setTimeout(finish, ms);
+        });
+    }
+    function cancel(message = 'Zatrzymano łączenie.') {
+        epoch++; queue.clear(); page.clearTimeout(debounce); debounce = null;
+        for (const finish of [...pending]) finish();
+        report(message);
+    }
+    function schedule() {
+        if (disposed || !state.automatic || debounce !== null) return;
+        debounce = page.setTimeout(() => { debounce = null; void run(false); }, 250);
+    }
+    function onPacket(data) {
+        if (disposed) return;
+        const nextId = heroId();
+        if (identity && nextId && identity !== nextId) { cancel('Zmieniono postać.'); items.clear(); deleted.clear(); lastDepoAt = -Infinity; }
+        if (nextId) identity = nextId;
+        if (data.depo !== undefined) lastDepoAt = Date.now();
+        for (const [key, raw] of Object.entries(data.item || {})) {
+            const id = Number(raw?.id ?? key);
+            if (!Number.isSafeInteger(id) || id <= 0 || !raw || typeof raw !== 'object') continue;
+            if (raw.del) { items.delete(id); deleted.add(id); continue; }
+            const prev = items.get(id), current = { ...readEngineItem(id), ...prev, ...raw, id };
+            deleted.delete(id); items.set(id, current);
+            if (current.loc === 'd') lastDepoAt = Date.now();
+            if (state.automatic && current.loc === 'g' && (prev ? prev.loc === 'd' : depoOpen()) && info(current)) {
+                queue.add(id); schedule();
+            }
+        }
+    }
+    async function moveOnto(source, target, token) {
+        if (disposed || token !== epoch || typeof page._g !== 'function') return false;
+        // Waiter is installed before sending: even an immediate native response
+        // is observed. A move without a quantity change is not a successful merge.
+        let settle;
+        const updated = new Promise(resolve => {
+            let timer;
+            settle = () => { page.clearTimeout(timer); pending.delete(settle); resolve(); };
+            pending.add(settle); timer = page.setTimeout(settle, 2500);
+        });
+        try {
+            page._g(`moveitem&id=${source.id}&st=0&x=${target.x}&y=${target.y}`);
+            for (let i = 0; i < 50 && !disposed && token === epoch; i++) {
+                const s = info(getItem(source.id)), t = info(getItem(target.id));
+                if (deleted.has(source.id) || (s && s.amount < source.amount) || (t && t.amount > target.amount)) { settle(); return true; }
+                await Promise.race([updated, delay(50)]);
+            }
+            return false;
+        } finally { settle(); }
+    }
+    function targetFor(source) {
+        return bagItems().map(info).filter(item => item && item.id !== source.id && item.key === source.key && item.amount < item.capacity)
+            .sort((a, b) => b.amount - a.amount)[0];
+    }
+    async function mergeOne(id, token) {
+        for (let guard = 0; guard < 8 && !disposed && token === epoch && state.automatic; guard++) {
+            const raw = getItem(id), source = info(raw);
+            if (!inBag(raw) || !source || source.amount >= source.capacity) return;
+            const target = targetFor(source);
+            if (!target) return;
+            if (!await moveOnto(source, target, token)) { if (token === epoch) notify(`Nie udało się połączyć: ${source.name}`); return; }
+            notify(`Połączono: ${source.name}`); await delay(300);
+        }
+    }
+    async function mergeAll(token) {
+        let count = 0;
+        for (let guard = 0; guard < 60 && !disposed && token === epoch; guard++) {
+            const groups = new Map();
+            for (const raw of bagItems()) {
+                const item = info(raw);
+                if (item && item.amount < item.capacity) {
+                    if (!groups.has(item.key)) groups.set(item.key, []);
+                    groups.get(item.key).push(item);
+                }
+            }
+            const group = [...groups.values()].find(group => group.length > 1);
+            if (!group) break;
+            group.sort((a, b) => b.amount - a.amount);
+            const source = group[group.length - 1], target = group[0];
+            if (!await moveOnto(source, target, token)) { if (token === epoch) notify(`Nie udało się połączyć: ${source.name}`); return; }
+            count++; await delay(300);
+        }
+        if (!disposed && token === epoch) notify(count ? `Połączono stosy: ${count}.` : 'Nie ma czego łączyć.');
+    }
+    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy; root.querySelector('.stop').disabled = !busy; } }
+    async function run(manual) {
+        if (busy || disposed || !heroId() || (!manual && !state.automatic)) return;
+        if (typeof page._g !== 'function') { report('Gra nie udostępnia teraz przenoszenia przedmiotów.'); return; }
+        const token = epoch; busy = true; renderBusy();
+        try {
+            if (manual) { report('Łączenie stosów…'); await mergeAll(token); }
+            else while (queue.size && !disposed && token === epoch && state.automatic) {
+                const id = queue.values().next().value; queue.delete(id); await mergeOne(id, token);
+            }
+        } catch (error) { report(`Błąd łączenia: ${error.message}`); console.warn('[Stos+]', error); }
+        finally { busy = false; renderBusy(); if (!disposed && queue.size && state.automatic) schedule(); }
+    }
+    function attachParser() {
+        const owner = page.Engine?.communication || page, key = page.Engine ? 'parseJSON' : 'parseInput';
+        if (typeof owner[key] !== 'function' || (hook?.owner === owner && owner[key] === hook.wrapper)) return;
+        if (hook?.owner === owner) return; // Do not wrap another addon's wrapper around us.
+        detachParser();
+        // Existing bag contents are a baseline, not newly withdrawn items.
+        for (const item of bagItems()) if (!items.has(Number(item.id))) items.set(Number(item.id), item);
+        if (heroId()) identity = heroId();
+        const original = owner[key];
+        function wrapper(...args) {
+            let data = args[0];
+            if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+            const snapshot = data && typeof data === 'object' ? {
+                ...(data.depo !== undefined && { depo: true }),
+                item: Object.fromEntries(Object.entries(data.item || {}).filter(([, value]) => value && typeof value === 'object').map(([id, value]) => [id, { ...value }]))
+            } : null;
+            const result = original.apply(this, args);
+            if (!disposed && snapshot) try { onPacket(snapshot); } catch (error) { console.warn('[Stos+] Dane:', error); }
+            return result;
+        }
+        owner[key] = wrapper; hook = { owner, key, original, wrapper };
+    }
+    function detachParser() { if (hook && hook.owner[hook.key] === hook.wrapper) hook.owner[hook.key] = hook.original; hook = null; }
+    function place() {
+        if (!host || page.__gogatkiTileDock?.isDocked(host)) return;
+        state.right = Math.max(0, Math.min(state.right, page.innerWidth - host.offsetWidth));
+        state.top = Math.max(0, Math.min(state.top, page.innerHeight - host.offsetHeight));
+        host.style.right = state.right + 'px'; host.style.top = state.top + 'px';
+    }
+    function renderPanel() {
+        if (!root) return;
+        const tile = doc.querySelector('#gogatek-panel')?.shadowRoot?.querySelector('.launcher')?.getBoundingClientRect().height || 28;
+        host.style.setProperty('--tile', tile + 'px');
+        root.querySelector('.panel').classList.toggle('collapsed', state.collapsed);
+        root.querySelector('.gear').setAttribute('aria-expanded', String(!state.collapsed));
+        report(status); renderBusy(); place();
+    }
+    function mount() {
+        if (host || !doc.body) return;
+        host = doc.createElement('div'); host.id = 'gogatki-stos-plus';
+        host.style.cssText = 'position:fixed;z-index:2147483000;';
+        root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = `<style>
+            :host{all:initial;font:12px/1.4 Arial,sans-serif;color:#c7d0d9;color-scheme:dark}*{box-sizing:border-box;font:inherit;text-shadow:none}
+            .panel{width:242px;max-width:calc(100vw - 8px);background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
+            header{display:flex;align-items:center;height:28px;background:#252b31;cursor:move;touch-action:none}strong{flex:1;padding:0 7px;color:#12c9bd;font-weight:bold}
+            button{background:#38566c;color:#c7d0d9;border:1px solid #6d879a;border-radius:3px;padding:4px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
+            .gear{display:flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}
+            main{padding:8px}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
+            input:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
+            .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
+        </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
+        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        for (const input of root.querySelectorAll('input')) {
+            input.checked = state[input.dataset.option];
+            input.addEventListener('change', () => {
+                state[input.dataset.option] = input.checked;
+                if (input.dataset.option === 'automatic' && !input.checked) cancel('Automatyczne łączenie wyłączone.');
+                save();
+            });
+        }
+        root.querySelector('.merge').addEventListener('click', () => { void run(true); });
+        root.querySelector('.stop').addEventListener('click', () => cancel());
+        const gear = root.querySelector('.gear');
+        gear.addEventListener('click', () => { state.collapsed = !state.collapsed; renderPanel(); save(); });
+        gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; renderPanel(); save(); });
+        let drag = null;
+        const header = root.querySelector('header');
+        header.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || event.target.closest('button')) return;
+            drag = { x: event.clientX, y: event.clientY, right: state.right, top: state.top }; header.setPointerCapture(event.pointerId);
+        });
+        header.addEventListener('pointermove', event => {
+            if (!drag) return;
+            state.right = drag.right + drag.x - event.clientX; state.top = drag.top + event.clientY - drag.y; place();
+        });
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) header.addEventListener(type, () => { if (drag) { drag = null; save(); } });
+        doc.body.append(host); renderPanel();
+    }
+    function tick() { if (!disposed) { attachParser(); mount(); } }
+    function destroy(event) {
+        if (disposed || event?.persisted) return;
+        disposed = true; cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
+        host?.remove(); toastHost?.remove(); items.clear(); deleted.clear();
+        page.removeEventListener('resize', renderPanel); page.removeEventListener('pagehide', destroy);
+        if (page[INSTANCE]?.destroy === destroy) delete page[INSTANCE];
+        if (page[LEGACY_INSTANCE]?.destroy === destroy) delete page[LEGACY_INSTANCE];
+    }
+    page[INSTANCE] = { destroy };
+    page[LEGACY_INSTANCE] = page[INSTANCE];
+    page.addEventListener('resize', renderPanel); page.addEventListener('pagehide', destroy);
+    tick(); poll = page.setInterval(tick, 200);
+})();
