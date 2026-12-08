@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mapa podręczna+ — samodzielna (NI)
 // @namespace    gogatki.local.mapa-podreczna.standalone
-// @version      1.1.3
+// @version      1.1.4
 // @description  Oznaczenia, filtry, wyszukiwarka i Fog Light w mapie podręcznej NI, bez panelu Gogatków.
 // @author       Gogatki; model danych: Dark-Sad 6.1.5; Fog Light: Maddonz (Barlag)
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
     let definition;
     // A private registry keeps the identical module independent of Gogatki's loader.
     const GogatkiRuntime = Object.freeze({ register(value) { definition = value; } });
-// Mapa podręczna+ 1.1.3 — enhancement of the native NI window with Fog Light.
+// Mapa podręczna+ 1.1.4 — enhancement of the native NI window with Fog Light.
 GogatkiRuntime.register({
     id: 'mapa-podreczna',
     name: 'Mapa+',
@@ -47,7 +47,7 @@ GogatkiRuntime.register({
         const INSTANCE = '__gogatkiNativeMap', KEY = 'mapa-podreczna:global:v1';
         if (window.top !== window.self || window[INSTANCE]) return;
         if (!window.Engine) {
-            if (typeof window.message === 'function') window.message('Mapa podręczna+ wymaga nowego interfejsu (NI).');
+            if (typeof window.message === 'function') window.message('Mapa+ wymaga nowego interfejsu (NI).');
             return;
         }
         // Data collection/classification adapted from Dark-Sad Panel dodatków 6.1.5.
