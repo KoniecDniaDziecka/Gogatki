@@ -1,4 +1,4 @@
-// Zestaw pod przeciwnika 1.0.8 — integracja z Gogatkami.
+// Zestaw pod przeciwnika 1.0.9 — integracja z Gogatkami.
 (() => {
 'use strict';
 const PROFESSIONS = {w:'Wojownik',p:'Paladyn',b:'Tancerz ostrzy',m:'Mag',t:'Tropiciel',h:'Łowca'};
@@ -58,11 +58,8 @@ GogatkiRuntime.register({id:'proximity-build',name:'Zestaw pod przeciwnika',desc
     const w = unsafeWindow;
     if(w.top !== w.self)return;
     if(!w.Engine){
-      if(document.getElementById('gogatki-proximity-unsupported'))return;
-      const notice=document.createElement('div');notice.id='gogatki-proximity-unsupported';
-      notice.textContent='Zestaw pod przeciwnika działa tylko na NI.';
-      notice.style.cssText='position:fixed;right:18px;top:135px;z-index:2147483000;padding:10px;background:#171b20;color:#c7d0d9;border:1px solid #668298;font:12px Arial';
-      document.body.append(notice);return;
+      if(typeof w.message==='function')w.message('Zestaw pod przeciwnika działa tylko na NI.');
+      return;
     }
 // Observe packets without changing game processing.
 function installGogatkiBuildCapture(w) {
