@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Otchłań — samodzielny (SI/NI)
 // @namespace    gogatki.local.auto-otchlan.standalone
-// @version      1.1.3
+// @version      1.1.4
 // @description  Auto Otchłań wyodrębnione z Gargonem: kolejka, akceptacja, zestawy pod profesje, Auto F i odbiór skrzynek.
 // @author       Gogatki; oryginalny moduł: Gargonem
 // @match        https://*.margonem.pl/*
@@ -353,10 +353,14 @@ class AbyssCharacterQueue {
     allowsCollection(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;const target=run.queue[run.index];return run.phase==='work'&&!!target&&abyssCharKey(this.adapter.context())===abyssCharKey(target)&&!this.adapter.completed(this.adapter.context())&&this.adapter.statusKnown?.()!==false;}
     async tick(){if(this.busy||this.destroyed)return;let run=this.run();if(!run?.running||run.tabId!==this.tabId)return;if(!this.lease())return;
         this.busy=true;
-        try{const ctx=this.guard(run);let target=run.queue[run.index];
+        try{
+            // The hero ID can arrive before the character and interface finish loading.
+            if(!this.adapter.ready())return;const ctx=this.guard(run);let target=run.queue[run.index];
             if(run.phase==='switch'){
                 let skipped=false;
                 while(target&&(this.adapter.completed(target)||run.completed.includes(abyssCharKey(target)))){
+                    // A completed target already reached is now the origin of the next relog.
+                    if(abyssCharKey(ctx)===abyssCharKey(target))run.from={id:ctx.id,world:ctx.world};
                     if(!run.completed.includes(abyssCharKey(target)))run.completed.push(abyssCharKey(target));
                     run.index++;target=run.queue[run.index];skipped=true;
                 }
