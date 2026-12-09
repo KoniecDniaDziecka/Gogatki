@@ -1,0 +1,40 @@
+"""Package the Gargonem Auto Abyss extraction without external runtime dependencies."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+version='1.0.0'
+core=(root/'sources/auto-otchlan/core.js').read_text()
+runtime=(root/'sources/auto-otchlan/runtime.js').read_text()
+assert runtime.count('// __CORE__')==1
+url='https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/standalone/auto-otchlan.user.js'
+header=f'''// ==UserScript==
+// @name         Auto Otchłań — samodzielny (SI/NI)
+// @namespace    gogatki.local.auto-otchlan.standalone
+// @version      {version}
+// @description  Auto Otchłań wyodrębnione z Gargonem: kolejka, akceptacja, zestawy pod profesje, Auto F i odbiór skrzynek.
+// @author       Gogatki; oryginalny moduł: Gargonem
+// @match        https://*.margonem.pl/*
+// @match        https://*.margonem.com/*
+// @match        http://*.margonem.pl/*
+// @match        http://*.margonem.com/*
+// @exclude      *://www.margonem.pl/*
+// @exclude      *://www.margonem.com/*
+// @exclude      *://forum.margonem.pl/*
+// @exclude      *://forum.margonem.com/*
+// @exclude      *://commons.margonem.pl/*
+// @exclude      *://commons.margonem.com/*
+// @exclude      *://new.margonem.pl/*
+// @exclude      *://new.margonem.com/*
+// @exclude      *://dev-commons.margonem.pl/*
+// @exclude      *://dev-commons.margonem.com/*
+// @grant        unsafeWindow
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @run-at       document-start
+// @noframes
+// @downloadURL  {url}
+// @updateURL    {url}
+// ==/UserScript==
+'''
+target=root/'gogatki/standalone/auto-otchlan.user.js'
+target.parent.mkdir(parents=True,exist_ok=True)
+target.write_text(header+runtime.replace('// __CORE__',core))
