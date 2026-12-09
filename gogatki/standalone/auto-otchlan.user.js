@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Otchłań — samodzielny (SI/NI)
 // @namespace    gogatki.local.auto-otchlan.standalone
-// @version      1.1.1
+// @version      1.1.2
 // @description  Auto Otchłań wyodrębnione z Gargonem: kolejka, akceptacja, zestawy pod profesje, Auto F i odbiór skrzynek.
 // @author       Gogatki; oryginalny moduł: Gargonem
 // @match        https://*.margonem.pl/*
@@ -404,7 +404,7 @@ class AbyssCharacterQueue {
         const list=area.querySelector('[data-character-list]');list.replaceChildren();const entries=ordered();
         for(const [index,char]of entries.entries()){
             const key=abyssCharKey(char),row=doc.createElement('div');row.className='character-row';row.dataset.character=key;const label=doc.createElement('label'),input=doc.createElement('input');input.type='checkbox';input.checked=settings.selected.includes(key);input.disabled=running;input.setAttribute('aria-label','Wybierz '+char.nick+' ('+char.world+')');
-            input.onchange=()=>{settings.selected=input.checked?[...new Set([...settings.selected,key])]:settings.selected.filter(k=>k!==key);saveSettings()};const text=doc.createElement('span');text.textContent=(index+1)+'. '+char.nick+' ('+char.world+')';label.append(input,text);row.append(label);
+            input.onchange=()=>{settings.selected=input.checked?[...new Set([...settings.selected,key])]:settings.selected.filter(k=>k!==key);saveSettings()};const text=doc.createElement('span');text.textContent=(index+1)+'. '+char.nick+' ('+char.world+') · '+(Number.isFinite(Number(char.lvl))&&Number(char.lvl)>0?Number(char.lvl)+' lvl':'poziom ?');label.append(input,text);row.append(label);
             for(const [delta,glyph,title]of [[-1,'M6 14l6-6 6 6','Przesuń w górę'],[1,'M6 10l6 6 6-6','Przesuń w dół']]){const button=doc.createElement('button');button.type='button';button.title=title;button.setAttribute('aria-label',title+' — '+char.nick);button.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="'+glyph+'"/></svg>';button.disabled=running||index+delta<0||index+delta>=entries.length;button.onclick=()=>{const order=entries.map(abyssCharKey);[order[index],order[index+delta]]=[order[index+delta],order[index]];settings.order=order;saveSettings()};row.append(button)}list.append(row);
         }
     }
