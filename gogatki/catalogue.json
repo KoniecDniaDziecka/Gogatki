@@ -120,6 +120,12 @@
       "name": "Zestaw pod przeciwnika",
       "description": "NI: dobór zestawu do profesji przeciwnika lub grupy w pobliżu.",
       "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/proximity-build.js?v=1.0.9"
+    },
+    {
+      "id": "otchlan-plus",
+      "name": "Otchłań+",
+      "description": "Kolejka, akceptacja walk i zestawy w otchłani.",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/otchlan-plus.js?v=1.0.1"
     }
   ]
 }

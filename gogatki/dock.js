@@ -22,6 +22,7 @@
             {id:'wild-hunt-standalone', name:'Better X', control:'#gear', shadow:true, clickToOpen:true},
             {id:'anty-x', name:'Anty X', control:'.gear', shadow:true, clickToOpen:true},
             {id:'emergency-item-standalone', name:'Auto TP', control:'.gear', shadow:true},
+            {id:'gogatki-auto-otchlan', name:'Otchłań+', control:'.control', shadow:true, clickToOpen:true},
             {id:'smart-autofight-standalone', name:'QF', control:'.q-control', shadow:true, click:true, activeControl:true, icon:'q'}
         ];
         const selector = specs.map(s => '#' + s.id).join(',');

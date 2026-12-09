@@ -1,7 +1,7 @@
 """Package the Gargonem Auto Abyss extraction without external runtime dependencies."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-version='1.0.0'
+version='1.0.1'
 core=(root/'sources/auto-otchlan/core.js').read_text()
 runtime=(root/'sources/auto-otchlan/runtime.js').read_text()
 assert runtime.count('// __CORE__')==1
@@ -37,4 +37,18 @@ header=f'''// ==UserScript==
 '''
 target=root/'gogatki/standalone/auto-otchlan.user.js'
 target.parent.mkdir(parents=True,exist_ok=True)
-target.write_text(header+runtime.replace('// __CORE__',core))
+runtime=runtime.replace('// __CORE__',core)
+target.write_text(header+'(() => {\n'+runtime+'\nstartAutoAbyss();\n})();\n')
+module=root/'gogatki/modules/otchlan-plus.js'
+module.parent.mkdir(parents=True,exist_ok=True)
+module.write_text('// Otchłań+ '+version+' — moduł Gogatków na podstawie Gargonem.\n'
+    + "GogatkiRuntime.register({id:'otchlan-plus',name:'Otchłań+',description:'Kolejka, akceptacja walk i zestawy w otchłani.',start() {\n"
+    + runtime + "\nstartAutoAbyss({title:'Otchłań+',panel:true});\n}});\n")
+catalogue=root/'gogatki/catalogue.json'
+if catalogue.exists():
+    import json
+    data=json.loads(catalogue.read_text())
+    entry={'id':'otchlan-plus','name':'Otchłań+','description':'Kolejka, akceptacja walk i zestawy w otchłani.',
+           'url':'https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/otchlan-plus.js?v='+version}
+    data['modules']=[item for item in data['modules'] if item['id']!='otchlan-plus']+[entry]
+    catalogue.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
