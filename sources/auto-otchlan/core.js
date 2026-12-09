@@ -37,7 +37,7 @@ function chooseBuild(prof, mappings, builds, heroProf, item) {
     return {build:best};
 }
 function createState() {
-    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null};
+    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
 }
 function consume(state, packet, profile, heroId) {
     if (!packet || typeof packet !== 'object' || !profile) return;
@@ -60,19 +60,26 @@ function consume(state, packet, profile, heroId) {
     if (packet.matchmaking_preparation && [PHASE.PREPARATION,PHASE.ACCEPTED].includes(state.phase)) state.preparation={...packet.matchmaking_preparation};
     if (packet.f) {
         const f=packet.f;
-        if (f.init != null) state.battle={active:true,ended:false,auto:false};
+        if (f.init != null) {
+            if (!state.battle.active || state.battle.ended) state.battleSerial++;
+            state.battle={active:true,ended:false,auto:false};
+        }
         const self=f.w?.[String(heroId)] ?? Object.values(f.w || {}).find(w=>String(w.id)===String(heroId));
         if (self?.fast != null) state.battle.auto=Number(self.fast)===1;
         if (Number(f.auto)===1) state.battle.auto=true;
         if (Number(f.endBattle)===1) state.battle.ended=true;
         if (Number(f.close)===1) state.battle={active:false,ended:false,auto:false};
     }
-    if (packet.match_summary?.daily_stage) state.summary={...packet.match_summary.daily_stage};
+    if (packet.match_summary?.daily_stage) {
+        state.summary={...packet.match_summary.daily_stage};
+        const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max]);
+        if(signature!==state.rewardSignature){state.rewardSignature=signature;state.rewardSerial++;}
+    }
     const after=JSON.stringify([state.phase,state.preparation?.opponent_prof,state.preparation?.opponent_id,state.confirmation?.opponent_id,state.confirmation?.accept]);
     if (before!==after) state.revision++;
 }
 function createController(state, api) {
-    let busy=false,stopped=false,withdraw=false,syncedProfile=null;
+    let busy=false,stopped=false,withdraw=false,syncedProfile=null,collected=null;
     const cooldown=new Map();
     const settings=()=>api.settings();
     const stamp=()=>({revision:state.revision,profile:state.profile});
@@ -85,21 +92,42 @@ function createController(state, api) {
         await api.request(command);
         return true;
     }
+    const rewardKey=()=>state.profile+':'+state.rewardSerial;
+    const canCollect=()=>[PHASE.NONE,PHASE.SEARCHING].includes(state.phase) && !state.battle.active && (api.canCollect?.() ?? true);
+    async function autoCollect(token) {
+        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled;
+        let attempted=false;
+        try {
+            if(await action('match&a=collect','Odbieranie nagród z otchłani…',token,enabled,()=>{
+                if(!settings().autoCollect||!canCollect())return false;
+                attempted=true;return true;
+            })) {
+                collected=state.battleSerial===battle?rewardKey():key;
+                api.status('Nagrody z otchłani odebrane.');
+            }
+        } catch(error) {
+            if(attempted && state.profile===token.profile)collected=key;
+            if(valid(token,enabled))api.status('Nie udało się odebrać nagród: '+error.message+' Możesz ponowić ręcznie.');
+        }
+    }
     async function tick() {
         if (busy || stopped || !api.ready() || !state.profile) return;
         const token=stamp();
         busy=true;
         try {
-            if (!settings().enabled) {
-                if (withdraw && state.phase===PHASE.SEARCHING) await action('match&a=signout','Wypisywanie z kolejki…',token,false);
-                return;
+            if (!settings().enabled && withdraw && state.phase===PHASE.SEARCHING) {
+                await action('match&a=signout','Wypisywanie z kolejki…',token,false); return;
             }
-            withdraw=false;
-            if (state.phase===null) {
+            if(settings().autoCollect && canCollect() && collected!==rewardKey()) {
+                await autoCollect(token); return;
+            }
+            if (state.phase===null && (settings().enabled || settings().autoCollect)) {
                 if (syncedProfile===state.profile) { api.status('Otwórz otchłań w grze, aby odczytać jej stan.'); return; }
-                if (await action('match&a=main','Odczyt stanu otchłani…',token)) syncedProfile=token.profile;
+                if (await action('match&a=main','Odczyt stanu otchłani…',token,settings().enabled)) syncedProfile=token.profile;
                 return;
             }
+            if (!settings().enabled) return;
+            withdraw=false;
             if (state.phase===PHASE.NONE) {
                 if (!state.battle.active) await action('match&a=signin','Zapisywanie do kolejki…',token);
                 else if (state.battle.ended) await action('fight&a=nextmatch','Przechodzenie do kolejnej walki…',token);
@@ -125,5 +153,5 @@ function createController(state, api) {
         } catch(error) { if (valid(token)) api.pause('Automat zatrzymany: '+error.message); }
         finally { busy=false; }
     }
-    return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
+    return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},collectChanged(){collected=null;syncedProfile=null;state.revision++;},rewardsCollected(){collected=rewardKey();},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
 }

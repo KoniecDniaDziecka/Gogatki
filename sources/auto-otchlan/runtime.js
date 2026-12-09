@@ -12,11 +12,11 @@ function startAutoAbyss(options) {
     if(!world || ['www','forum','commons','new','dev-commons'].includes(world[1])) return;
     // __CORE__
     const SETTINGS='gogatki:auto-otchlan:settings:v1';
-    const defaults={enabled:false,autoF:false,collapsed:false,x:null,y:100};
+    const defaults={enabled:false,autoF:false,autoCollect:false,collapsed:false,x:null,y:100};
     function read(key,fallback){try{return GM_getValue(key,fallback)}catch{return fallback}}
     const saved=read(SETTINGS,{});
     const config={...defaults,...saved};
-    config.enabled=config.enabled===true;config.autoF=config.autoF===true;config.collapsed=config.collapsed===true;
+    config.enabled=config.enabled===true;config.autoF=config.autoF===true;config.autoCollect=config.autoCollect===true;config.collapsed=config.collapsed===true;
     const state=createState(),restorers=[],pendingRequests=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
     let profile=null,mappings={},buildSignature='',collecting=false,loadTimer=null,loop=null;
@@ -78,6 +78,7 @@ function startAutoAbyss(options) {
         });
     }
     controller=createController(state,{settings:()=>config,mappings:()=>mappings,ready,now:()=>Date.now(),
+        canCollect:()=>!collecting && !(w.Engine?.lock || w.g?.lock)?.check?.('battle'),
         heroProf:()=>hero()?.prof,item,skillsOpen:()=>w.Engine?!!w.Engine.skills:doc.getElementById('skills')?.style.display==='block',
         delay:ms=>new Promise(resolve=>w.setTimeout(resolve,ms)),request,status:say,pause});
     const icon='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="8" ry="10"/><ellipse cx="12" cy="12" rx="4.5" ry="6.5"/><path d="M10 10c3-4 6 3 2 5M3 19l3-3m12-8 3-3"/></svg>';
@@ -93,13 +94,13 @@ function startAutoAbyss(options) {
     function layout(){if(!root)return;root.querySelector('section').classList.toggle('collapsed',config.collapsed);root.querySelector('main').hidden=config.collapsed;root.querySelector('.control').title=(config.collapsed?'Rozwiń ':'Zwiń ')+title;place()}
     function render(){
         if(!root)return;
-        root.querySelector('[data-enabled]').checked=config.enabled;root.querySelector('[data-auto-f]').checked=config.autoF;
+        root.querySelector('[data-enabled]').checked=config.enabled;root.querySelector('[data-auto-f]').checked=config.autoF;root.querySelector('[data-auto-collect]').checked=config.autoCollect;
         root.querySelector('.control').style.opacity=config.enabled?'1':'.5';
         const phases=['Poza kolejką','Wyszukiwanie przeciwnika','Znaleziono przeciwnika','Przygotowanie','Gotowość potwierdzona','Walka'];
         root.querySelector('[data-phase]').textContent=phases[state.phase] || 'Oczekiwanie na dane otchłani';
         root.querySelector('[data-character]').textContent=hero()?.nick || (hero()?.id?'Postać #'+hero().id:'Oczekiwanie na postać');
         const daily=state.summary;root.querySelector('[data-progress]').textContent=daily?'Etap '+(Number(daily.id)+1)+'/4 · '+daily.points_cur+'/'+daily.points_max+' pkt':'';
-        root.querySelector('[data-collect]').disabled=!ready()||collecting||state.phase===PHASE.BATTLING;
+        root.querySelector('[data-collect]').disabled=!ready()||collecting||controller?.isBusy()||state.battle.active||state.phase===PHASE.BATTLING;
         const signature=JSON.stringify([profile,mappings,state.builds]);if(signature===buildSignature)return;buildSignature=signature;
         for(const [prof,label]of Object.entries(PROFESSIONS)){
             const select=root.querySelector('[data-prof="'+prof+'"]');select.replaceChildren();
@@ -120,14 +121,15 @@ function startAutoAbyss(options) {
             input[type=checkbox]{appearance:none;display:inline-grid;place-content:center;width:14px;height:14px;margin:0;border:1px solid #668298;border-radius:3px;background:#171b20}input:checked:after{content:'';width:8px;height:5px;border-left:2px solid #12c9bd;border-bottom:2px solid #12c9bd;transform:rotate(-45deg) translateY(-1px)}
             .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row span{flex:1}.row select{width:152px;min-width:0}h3{margin:9px 0 5px;color:#12c9bd;font-weight:600}.hint,[data-character]{font-size:11px;color:#b1c0cb}.hint{margin:7px 0}.phase{margin-top:8px;color:#12c9bd}[role=status]{font-size:11px;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:5px;margin-top:8px}.actions button{flex:1;background:#38566c;border-color:#6d879a}
             .collapsed{width:28px;height:28px}.collapsed header{height:26px;justify-content:center;padding:0}.collapsed header strong{display:none}.collapsed .control{width:26px;height:26px}
-        </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Automatycznie: dobór po nazwie zestawu; bez dopasowania zostaje aktualny.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
+        </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><label class="switch"><input type="checkbox" data-auto-collect>Automatycznie odbieraj nagrody</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Automatycznie: dobór po nazwie zestawu; bez dopasowania zostaje aktualny.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
         root.querySelector('[data-title]').textContent=title;
         root.querySelector('.control').setAttribute('aria-label','Zwiń lub rozwiń '+title);
         for(const [prof,label]of Object.entries(PROFESSIONS)){const row=doc.createElement('label');row.className='row';const text=doc.createElement('span');text.textContent=label;const select=doc.createElement('select');select.dataset.prof=prof;select.setAttribute('aria-label','Zestaw — '+label);select.onchange=()=>{mappings[prof]=select.value;try{GM_setValue(mappingKey(),{...mappings})}catch{say('Nie udało się zapisać zestawu.')}controller.changed()};row.append(text,select);root.querySelector('[data-builds]').append(row)}
         root.querySelector('[data-enabled]').onchange=event=>{config.enabled=event.target.checked;if(config.enabled)controller.changed();else controller.disable();save();say(config.enabled?'Automat włączony.':'Automat wyłączony.');render()};
         root.querySelector('[data-auto-f]').onchange=event=>{config.autoF=event.target.checked;controller.changed();save()};
+        root.querySelector('[data-auto-collect]').onchange=event=>{config.autoCollect=event.target.checked;controller.collectChanged();save()};
         root.querySelector('[data-refresh]').onclick=()=>{buildSignature='';render();say(Object.keys(state.builds).length?'Lista odświeżona.':'Otwórz zestawy postaci w grze, aby wczytać ich listę.')};
-        root.querySelector('[data-collect]').onclick=async()=>{if(!ready()||collecting||state.phase===PHASE.BATTLING)return;collecting=true;render();try{await request('match&a=collect');say('Skrzynki odebrane.')}catch(error){say(error.message)}finally{collecting=false;render()}};
+        root.querySelector('[data-collect]').onclick=async()=>{if(!ready()||collecting||controller.isBusy()||state.battle.active||state.phase===PHASE.BATTLING)return;const battle=state.battleSerial;collecting=true;render();try{await request('match&a=collect');if(state.battleSerial===battle)controller.rewardsCollected();say('Skrzynki odebrane.')}catch(error){say(error.message)}finally{collecting=false;render()}};
         const control=root.querySelector('.control');control.onclick=collapse;control.oncontextmenu=event=>{event.preventDefault();collapse()};
         const header=root.querySelector('header');let drag=null;
         header.addEventListener('pointerdown',event=>{if(event.button!==0||event.target.closest('button'))return;const r=host.getBoundingClientRect();drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:r.left,top:r.top};header.setPointerCapture(event.pointerId);event.preventDefault();event.stopPropagation()});
