@@ -1,4 +1,4 @@
-function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status}) {
+function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status,request,inspecting}) {
     const doc=w.document,cookie=name=>{try{const value=doc.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));return value?decodeURIComponent(value.slice(name.length+1)):''}catch{return ''}};
     const suffix=w.location.hostname.endsWith('.margonem.pl')?'pl':'com',account=cookie('user_id');
     const area=root.querySelector('[data-character-queue]');
@@ -11,18 +11,34 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
     let chars=store.get('chars',[]),settings=store.get('settings',{order:[],selected:[]}),loading=false,aborted=false,abort=null,renderKey='';
     if(!Array.isArray(chars))chars=[];if(!settings||!Array.isArray(settings.order)||!Array.isArray(settings.selected))settings={order:[],selected:[]};
     try{const native=gameCharacters(w.localStorage,account);if(!chars.length&&native.length)chars=native}catch{}
-    const completed=ctx=>{const proof=store.get('complete',{})[abyssCharKey(ctx)];return proof?.date===abyssDay()&&allAbyssStagesDone(proof.summary)};
+    const statusKnown=()=>validAbyssStage(state.summary)&&state.progressAt!=null&&abyssDay(state.progressAt)===abyssDay();
+    const completed=ctx=>{
+        const current=context();
+        if(ctx.account!==undefined&&ctx.account!==account)return false;
+        if(current.account===account&&abyssCharKey(ctx)===abyssCharKey(current)&&state.profile===w.location.hostname.toLowerCase()+':'+current.id&&statusKnown()&&abyssProfileRewardsCollected(state.dailyStages)){
+            const done=store.get('complete',{}),key=abyssCharKey(ctx);
+            if(done[key]?.date!==abyssDay()){done[key]={date:abyssDay(),summary:{...state.dailyStages[3]}};store.set('complete',done)}
+            return true;
+        }
+        const proof=store.get('complete',{})[abyssCharKey(ctx)];return proof?.date===abyssDay()&&allAbyssStagesDone(proof.summary);
+    };
     const lock=()=>w.Engine?.lock||w.g?.lock;
     const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,
-        busy:()=>controller.isBusy(),canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
+        busy:()=>controller.isBusy(),statusKnown,navigationKnown:()=>state.phase!==null,
+        async inspectNavigation(){inspecting(true);try{await request('match&a=main')}finally{inspecting(false)}},
+        async inspectStatus(){
+            inspecting(true);
+            try{await request('match&a=main');if(aborted)return;await request('match&a=profile');}
+            finally{inspecting(false)}
+        },canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
         safeToLeave:()=>state.phase===PHASE.NONE&&!state.battle.active&&!lock()?.check?.('battle'),searching:()=>state.phase===PHASE.SEARCHING,
         summary:()=>state.summary,completed,endedBattle:()=>state.battle.active&&state.battle.ended,
         closeEndedBattle(){const fn=w.Engine?.battle?.close||w.battle_close||w.closeBattle;if(typeof fn!=='function'){status('Zamknij zakończoną walkę, aby kontynuować kolejkę.');return}fn.call(w.Engine?.battle||w);state.battle={active:false,ended:false,auto:false};controller.changed()},
         conflicting:()=>read('gogatki:gift:queue:v1:'+suffix+':'+account+':run',null)?.running===true,
         preferences:()=>({autoCollect:config.autoCollect}),
-        activate(){config.enabled=true;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
+        activate({collectOnly=false}={}){config.enabled=!collectOnly;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
         hold(){config.enabled=false;controller.disable();save()},
-        withdraw(){if(config.enabled){config.enabled=false;controller.disable();save()}},
+        withdraw(){config.enabled=false;controller.disable();save()},
         finish(previous){config.enabled=false;config.autoCollect=previous?.autoCollect===true;controller.disable();save()},bind,unbind,notify:text=>{renderKey='';status(text)},
         async switchCharacter(char,{retry,assert}){
             assert();const current=context();if(retry&&current.id===char.id&&current.world===char.world&&!ready()){w.location.reload();return}

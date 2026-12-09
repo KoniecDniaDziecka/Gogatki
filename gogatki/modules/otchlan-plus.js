@@ -1,4 +1,4 @@
-// Otchłań+ 1.1.2 — moduł Gogatków na podstawie Gargonem.
+// Otchłań+ 1.1.3 — moduł Gogatków na podstawie Gargonem.
 GogatkiRuntime.register({id:'otchlan-plus',name:'Otchłań+',description:'Kolejka, akceptacja walk i zestawy w otchłani.',start() {
 function startAutoAbyss(options) {
     'use strict';
@@ -50,8 +50,22 @@ function chooseBuild(prof, mappings, builds, heroProf, item) {
     }
     return {build:best};
 }
+function validAbyssStage(stage) {
+    return !!stage && ['id','points_cur','points_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isFinite(Number(stage[key]))) &&
+        Number.isInteger(Number(stage.id)) && Number(stage.id)>=0 && Number(stage.id)<=3 && Number(stage.points_cur)>=0 && Number(stage.points_max)>0;
+}
+function abyssProfileStages(value) {
+    if(!value || typeof value!=='object')return null;
+    const stages=Object.values(value).filter(validAbyssStage).sort((a,b)=>Number(a.id)-Number(b.id));
+    return stages.length===4 && stages.every((stage,index)=>Number(stage.id)===index)?stages.map(stage=>({...stage})):null;
+}
+function abyssProfileRewardsCollected(stages) {
+    return Array.isArray(stages) && stages.length===4 && stages.every((stage,index)=>validAbyssStage(stage) && Number(stage.id)===index && Number(stage.points_cur)>=Number(stage.points_max) &&
+        ['rewards_last','rewards_cur','rewards_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isInteger(Number(stage[key]))) &&
+        Number(stage.rewards_max)>0 && Number(stage.rewards_cur)>=Number(stage.rewards_max) && Number(stage.rewards_last)>=Number(stage.rewards_max));
+}
 function createState() {
-    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
+    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,dailyStages:null,progressAt:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
 }
 function consume(state, packet, profile, heroId) {
     if (!packet || typeof packet !== 'object' || !profile) return;
@@ -84,10 +98,13 @@ function consume(state, packet, profile, heroId) {
         if (Number(f.endBattle)===1) state.battle.ended=true;
         if (Number(f.close)===1) state.battle={active:false,ended:false,auto:false};
     }
-    const daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
-    if (daily && Number.isFinite(Number(daily.id)) && Number.isFinite(Number(daily.points_cur)) && Number.isFinite(Number(daily.points_max))) {
-        state.summary={...daily};
-        const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max]);
+    const stages=abyssProfileStages(packet.match_profile?.daily_stages);
+    let daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
+    if(stages){state.dailyStages=stages;daily=stages.find(stage=>Number(stage.points_cur)<Number(stage.points_max)) || stages[3];}
+    else if(validAbyssStage(daily))state.dailyStages=null;
+    if (validAbyssStage(daily)) {
+        state.summary={...daily};state.progressAt=Date.now();
+        const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max,state.summary.rewards_last,state.summary.rewards_cur]);
         if(signature!==state.rewardSignature){state.rewardSignature=signature;state.rewardSerial++;}
     }
     const after=JSON.stringify([state.phase,state.preparation?.opponent_prof,state.preparation?.opponent_id,state.confirmation?.opponent_id,state.confirmation?.accept]);
@@ -297,24 +314,41 @@ class AbyssCharacterQueue {
     }
     start(characters){
         const ctx=this.adapter.context();if(!ctx.account||!this.adapter.ready())throw Error('Postać nie jest gotowa.');
-        if(this.run()?.running)throw Error('Kolejka już działa.');if(this.adapter.conflicting?.())throw Error('Najpierw zatrzymaj kolejkę Gift.');
+        const previousRun=this.run();if(previousRun?.running)throw Error('Kolejka już działa.');if(this.adapter.conflicting?.())throw Error('Najpierw zatrzymaj kolejkę Gift.');
         const queue=characters.map(c=>({...c}));if(!queue.length||queue.some(c=>!Number.isSafeInteger(c.id)||c.id<=0||!/^[a-z0-9-]+$/.test(c.world)))throw Error('Wybierz postacie do kolejki.');
-        this.adapter.bind?.();const run={id:this.pageId+':'+this.now(),account:ctx.account,date:abyssDay(this.now()),tabId:this.tabId,running:true,phase:'switch',queue,index:0,completed:[],from:{id:ctx.id,world:ctx.world},attempts:0,nextAt:0,previous:this.adapter.preferences(),message:'Uruchamianie kolejki…'};
+        const already=previousRun?.account===ctx.account&&previousRun?.date===abyssDay(this.now())?previousRun.completed||[]:[];
+        this.adapter.bind?.();const run={id:this.pageId+':'+this.now(),account:ctx.account,date:abyssDay(this.now()),tabId:this.tabId,running:true,phase:'switch',queue,index:0,completed:[...new Set(already.filter(key=>queue.some(c=>abyssCharKey(c)===key)))],from:{id:ctx.id,world:ctx.world},attempts:0,nextAt:0,previous:this.adapter.preferences(),message:'Uruchamianie kolejki…'};
         this.save(run);this.adapter.hold();void this.tick();
     }
     stop(message='Kolejka zatrzymana.') {const run=this.run();if(run?.running&&run.tabId===this.tabId){this.save({...run,running:false,message});this.adapter.finish(run.previous);this.adapter.unbind?.()}this.release()}
     allowsCombat(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;
-        const target=run.queue[run.index],ctx=this.adapter.context();return run.phase==='work'&&!!target&&abyssCharKey(ctx)===abyssCharKey(target)&&!this.adapter.completed(ctx)&&!allAbyssStagesDone(this.adapter.summary());}
-    allowsCollection(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;const target=run.queue[run.index];return run.phase==='work'&&!!target&&abyssCharKey(this.adapter.context())===abyssCharKey(target);}
+        const target=run.queue[run.index],ctx=this.adapter.context();return run.phase==='work'&&!!target&&abyssCharKey(ctx)===abyssCharKey(target)&&!this.adapter.completed(ctx)&&!allAbyssStagesDone(this.adapter.summary())&&this.adapter.statusKnown?.()!==false;}
+    allowsCollection(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;const target=run.queue[run.index];return run.phase==='work'&&!!target&&abyssCharKey(this.adapter.context())===abyssCharKey(target)&&!this.adapter.completed(this.adapter.context())&&this.adapter.statusKnown?.()!==false;}
     async tick(){if(this.busy||this.destroyed)return;let run=this.run();if(!run?.running||run.tabId!==this.tabId)return;if(!this.lease())return;
         this.busy=true;
-        try{const ctx=this.guard(run),target=run.queue[run.index];if(!target){this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
+        try{const ctx=this.guard(run);let target=run.queue[run.index];
+            if(run.phase==='switch'){
+                let skipped=false;
+                while(target&&(this.adapter.completed(target)||run.completed.includes(abyssCharKey(target)))){
+                    if(!run.completed.includes(abyssCharKey(target)))run.completed.push(abyssCharKey(target));
+                    run.index++;target=run.queue[run.index];skipped=true;
+                }
+                if(skipped){run.attempts=0;run.nextAt=0;run.message='Pomijam postacie z odebranym kompletem nagród.';this.save(run);this.adapter.hold();}
+            }
+            if(!target){this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
             if(run.phase==='switch'){
                 if(abyssCharKey(ctx)===abyssCharKey(target)&&this.adapter.ready()){
-                    run.phase='work';run.attempts=0;run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);this.adapter.activate();return;
+                    run.phase=this.adapter.inspectStatus?'check':'work';run.checked=false;run.attempts=0;run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);
+                    if(run.phase==='work')this.adapter.activate();return;
                 }
                 if(ctx.id&&run.from&&abyssCharKey(ctx)!==abyssCharKey(run.from))throw Error('Zmieniono postać poza kolejką.');
-                if(this.now()<run.nextAt||this.adapter.busy()||!this.adapter.canSwitch())return;
+                if(this.adapter.busy())return;
+                if(this.adapter.navigationKnown?.()===false){
+                    if(!run.navigationChecked){run.navigationChecked=true;this.save(run);await (this.adapter.inspectNavigation||this.adapter.inspectStatus)?.call(this.adapter);this.guard(run);}
+                    if(this.adapter.navigationKnown?.()===false){run.message='Otwórz otchłań w grze, aby potwierdzić stan przed przelogowaniem.';this.save(run);}return;
+                }
+                if(this.adapter.searching()){this.adapter.withdraw();return;}
+                if(this.now()<run.nextAt||!this.adapter.canSwitch())return;
                 if(run.attempts>=3)throw Error('Nie udało się przelogować. Uruchom kolejkę ponownie.');
                 run.attempts++;run.nextAt=this.now()+15000;run.message='Przelogowanie na '+target.nick+' ('+target.world+'), próba '+run.attempts+'/3…';this.save(run);this.guard(run);
                 try{await this.adapter.switchCharacter(target,{retry:run.attempts>1,assert:()=>this.guard(run)})}catch(error){this.guard(run);run.message='Przelogowanie przerwane: '+error.message+' Ponowienie za 15 s.';this.save(run)}return;
@@ -322,19 +356,28 @@ class AbyssCharacterQueue {
             if(!ctx.id)return;
             if(abyssCharKey(ctx)!==abyssCharKey(target))throw Error('Zmieniono postać poza kolejką.');
             if(!this.adapter.ready()||this.adapter.busy())return;
+            if(run.phase==='check'||this.adapter.statusKnown?.()===false){
+                if(run.phase!=='check'){run.phase='check';run.checked=false;this.adapter.hold();this.save(run);}
+                if(!run.checked){run.message='Sprawdzam stan nagród: '+target.nick+'…';this.save(run);await this.adapter.inspectStatus?.();this.guard(run);run.checked=true;this.save(run);}
+                if(this.adapter.statusKnown?.()===false&&!this.adapter.completed(ctx)){
+                    run.message='Brak potwierdzonego postępu nagród. Nie rozpoczynam kolejnej walki.';this.save(run);return;
+                }
+                run.phase='work';run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);
+                this.adapter.activate({collectOnly:this.adapter.completed(ctx)||allAbyssStagesDone(this.adapter.summary())});return;
+            }
             if((allAbyssStagesDone(this.adapter.summary())||this.adapter.completed(ctx))&&this.adapter.endedBattle()){this.adapter.closeEndedBattle();return}
             if(!this.adapter.completed(ctx))return;
             if(this.adapter.searching()){this.adapter.withdraw();return}
             if(!this.adapter.safeToLeave())return;
-            this.guard(run);run.completed.push(abyssCharKey(target));run.index++;
+            this.guard(run);if(!run.completed.includes(abyssCharKey(target)))run.completed.push(abyssCharKey(target));run.index++;
             if(run.index>=run.queue.length){this.save(run);this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
-            run.phase='switch';run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
+            run.phase='switch';run.navigationChecked=false;run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
         }catch(error){if(!this.destroyed&&this.run()?.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId)this.stop(error.message)}finally{this.busy=false}
     }
     destroy(){this.destroyed=true;this.release()}
 }
 
-    function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status}) {
+    function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status,request,inspecting}) {
     const doc=w.document,cookie=name=>{try{const value=doc.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));return value?decodeURIComponent(value.slice(name.length+1)):''}catch{return ''}};
     const suffix=w.location.hostname.endsWith('.margonem.pl')?'pl':'com',account=cookie('user_id');
     const area=root.querySelector('[data-character-queue]');
@@ -347,18 +390,34 @@ class AbyssCharacterQueue {
     let chars=store.get('chars',[]),settings=store.get('settings',{order:[],selected:[]}),loading=false,aborted=false,abort=null,renderKey='';
     if(!Array.isArray(chars))chars=[];if(!settings||!Array.isArray(settings.order)||!Array.isArray(settings.selected))settings={order:[],selected:[]};
     try{const native=gameCharacters(w.localStorage,account);if(!chars.length&&native.length)chars=native}catch{}
-    const completed=ctx=>{const proof=store.get('complete',{})[abyssCharKey(ctx)];return proof?.date===abyssDay()&&allAbyssStagesDone(proof.summary)};
+    const statusKnown=()=>validAbyssStage(state.summary)&&state.progressAt!=null&&abyssDay(state.progressAt)===abyssDay();
+    const completed=ctx=>{
+        const current=context();
+        if(ctx.account!==undefined&&ctx.account!==account)return false;
+        if(current.account===account&&abyssCharKey(ctx)===abyssCharKey(current)&&state.profile===w.location.hostname.toLowerCase()+':'+current.id&&statusKnown()&&abyssProfileRewardsCollected(state.dailyStages)){
+            const done=store.get('complete',{}),key=abyssCharKey(ctx);
+            if(done[key]?.date!==abyssDay()){done[key]={date:abyssDay(),summary:{...state.dailyStages[3]}};store.set('complete',done)}
+            return true;
+        }
+        const proof=store.get('complete',{})[abyssCharKey(ctx)];return proof?.date===abyssDay()&&allAbyssStagesDone(proof.summary);
+    };
     const lock=()=>w.Engine?.lock||w.g?.lock;
     const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,
-        busy:()=>controller.isBusy(),canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
+        busy:()=>controller.isBusy(),statusKnown,navigationKnown:()=>state.phase!==null,
+        async inspectNavigation(){inspecting(true);try{await request('match&a=main')}finally{inspecting(false)}},
+        async inspectStatus(){
+            inspecting(true);
+            try{await request('match&a=main');if(aborted)return;await request('match&a=profile');}
+            finally{inspecting(false)}
+        },canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
         safeToLeave:()=>state.phase===PHASE.NONE&&!state.battle.active&&!lock()?.check?.('battle'),searching:()=>state.phase===PHASE.SEARCHING,
         summary:()=>state.summary,completed,endedBattle:()=>state.battle.active&&state.battle.ended,
         closeEndedBattle(){const fn=w.Engine?.battle?.close||w.battle_close||w.closeBattle;if(typeof fn!=='function'){status('Zamknij zakończoną walkę, aby kontynuować kolejkę.');return}fn.call(w.Engine?.battle||w);state.battle={active:false,ended:false,auto:false};controller.changed()},
         conflicting:()=>read('gogatki:gift:queue:v1:'+suffix+':'+account+':run',null)?.running===true,
         preferences:()=>({autoCollect:config.autoCollect}),
-        activate(){config.enabled=true;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
+        activate({collectOnly=false}={}){config.enabled=!collectOnly;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
         hold(){config.enabled=false;controller.disable();save()},
-        withdraw(){if(config.enabled){config.enabled=false;controller.disable();save()}},
+        withdraw(){config.enabled=false;controller.disable();save()},
         finish(previous){config.enabled=false;config.autoCollect=previous?.autoCollect===true;controller.disable();save()},bind,unbind,notify:text=>{renderKey='';status(text)},
         async switchCharacter(char,{retry,assert}){
             assert();const current=context();if(retry&&current.id===char.id&&current.world===char.world&&!ready()){w.location.reload();return}
@@ -412,7 +471,7 @@ class AbyssCharacterQueue {
     const state=createState(),restorers=[],pendingRequests=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
     let characterQueue=null,sizeObserver=null;
-    let profile=null,mappings={},buildSignature='',collecting=false,loadTimer=null,loop=null;
+    let profile=null,mappings={},buildSignature='',collecting=false,checkingRewards=false,loadTimer=null,loop=null;
     const hero=()=>w.Engine?.hero?.d || w.hero;
     const profileOf=()=>/^[1-9]\d*$/.test(String(hero()?.id??''))?w.location.hostname.toLowerCase()+':'+hero().id:null;
     const buildSource=createAbyssBuildSource({w,state,read,write:(key,value)=>GM_setValue(key,value),getProfile:profileOf});
@@ -473,7 +532,7 @@ class AbyssCharacterQueue {
             })}catch(error){finish(error)}
         });
     }
-    controller=createController(state,{settings:()=>config,mappings:()=>mappings,ready,now:()=>Date.now(),
+    controller=createController(state,{settings:()=>config,mappings:()=>mappings,ready:()=>ready()&&!checkingRewards,now:()=>Date.now(),
         allowQueueActions:()=>characterQueue?.allowsCombat()!==false,
         onRewardsCollected:proof=>characterQueue?.recordCollection(proof),
         canCollect:()=>characterQueue?.allowsCollection()!==false && !collecting && !(w.Engine?.lock || w.g?.lock)?.check?.('battle'),
@@ -535,14 +594,14 @@ class AbyssCharacterQueue {
         const end=event=>{if(!drag||drag.id!==event.pointerId)return;drag=null;const r=host.getBoundingClientRect();config.x=r.left;config.y=r.top;save();if(header.hasPointerCapture(event.pointerId))header.releasePointerCapture(event.pointerId)};
         for(const type of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(type,end);
         doc.body.append(host);updateProfile();layout();render();
-        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});
+        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,inspecting:value=>{checkingRewards=value}});
         sizeObserver=new ResizeObserver(place);sizeObserver.observe(root.querySelector('section'));
     }
     function refresh(){
         if(stopped)return;
         installHook();updateProfile();buildSource.refresh();
         if(!host&&doc.body&&hero()?.id)mount();
-        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});characterQueue?.tick();render();void controller.tick()}
+        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,inspecting:value=>{checkingRewards=value}});characterQueue?.tick();render();void controller.tick()}
     }
     function destroy(){if(stopped)return;stopped=true;sizeObserver?.disconnect();characterQueue?.destroy();controller.destroy();w.clearInterval(loadTimer);w.clearInterval(loop);for(const cancel of [...pendingRequests])cancel();for(const restore of restorers.reverse())restore();host?.remove();w.removeEventListener('resize',place);delete w.__gogatkiAutoAbyss}
     w.__gogatkiAutoAbyss=Object.freeze({destroy});

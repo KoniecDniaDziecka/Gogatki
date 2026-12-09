@@ -24,7 +24,7 @@ function startAutoAbyss(options) {
     const state=createState(),restorers=[],pendingRequests=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
     let characterQueue=null,sizeObserver=null;
-    let profile=null,mappings={},buildSignature='',collecting=false,loadTimer=null,loop=null;
+    let profile=null,mappings={},buildSignature='',collecting=false,checkingRewards=false,loadTimer=null,loop=null;
     const hero=()=>w.Engine?.hero?.d || w.hero;
     const profileOf=()=>/^[1-9]\d*$/.test(String(hero()?.id??''))?w.location.hostname.toLowerCase()+':'+hero().id:null;
     const buildSource=createAbyssBuildSource({w,state,read,write:(key,value)=>GM_setValue(key,value),getProfile:profileOf});
@@ -85,7 +85,7 @@ function startAutoAbyss(options) {
             })}catch(error){finish(error)}
         });
     }
-    controller=createController(state,{settings:()=>config,mappings:()=>mappings,ready,now:()=>Date.now(),
+    controller=createController(state,{settings:()=>config,mappings:()=>mappings,ready:()=>ready()&&!checkingRewards,now:()=>Date.now(),
         allowQueueActions:()=>characterQueue?.allowsCombat()!==false,
         onRewardsCollected:proof=>characterQueue?.recordCollection(proof),
         canCollect:()=>characterQueue?.allowsCollection()!==false && !collecting && !(w.Engine?.lock || w.g?.lock)?.check?.('battle'),
@@ -147,14 +147,14 @@ function startAutoAbyss(options) {
         const end=event=>{if(!drag||drag.id!==event.pointerId)return;drag=null;const r=host.getBoundingClientRect();config.x=r.left;config.y=r.top;save();if(header.hasPointerCapture(event.pointerId))header.releasePointerCapture(event.pointerId)};
         for(const type of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(type,end);
         doc.body.append(host);updateProfile();layout();render();
-        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});
+        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,inspecting:value=>{checkingRewards=value}});
         sizeObserver=new ResizeObserver(place);sizeObserver.observe(root.querySelector('section'));
     }
     function refresh(){
         if(stopped)return;
         installHook();updateProfile();buildSource.refresh();
         if(!host&&doc.body&&hero()?.id)mount();
-        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});characterQueue?.tick();render();void controller.tick()}
+        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,inspecting:value=>{checkingRewards=value}});characterQueue?.tick();render();void controller.tick()}
     }
     function destroy(){if(stopped)return;stopped=true;sizeObserver?.disconnect();characterQueue?.destroy();controller.destroy();w.clearInterval(loadTimer);w.clearInterval(loop);for(const cancel of [...pendingRequests])cancel();for(const restore of restorers.reverse())restore();host?.remove();w.removeEventListener('resize',place);delete w.__gogatkiAutoAbyss}
     w.__gogatkiAutoAbyss=Object.freeze({destroy});

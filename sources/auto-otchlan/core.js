@@ -36,8 +36,22 @@ function chooseBuild(prof, mappings, builds, heroProf, item) {
     }
     return {build:best};
 }
+function validAbyssStage(stage) {
+    return !!stage && ['id','points_cur','points_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isFinite(Number(stage[key]))) &&
+        Number.isInteger(Number(stage.id)) && Number(stage.id)>=0 && Number(stage.id)<=3 && Number(stage.points_cur)>=0 && Number(stage.points_max)>0;
+}
+function abyssProfileStages(value) {
+    if(!value || typeof value!=='object')return null;
+    const stages=Object.values(value).filter(validAbyssStage).sort((a,b)=>Number(a.id)-Number(b.id));
+    return stages.length===4 && stages.every((stage,index)=>Number(stage.id)===index)?stages.map(stage=>({...stage})):null;
+}
+function abyssProfileRewardsCollected(stages) {
+    return Array.isArray(stages) && stages.length===4 && stages.every((stage,index)=>validAbyssStage(stage) && Number(stage.id)===index && Number(stage.points_cur)>=Number(stage.points_max) &&
+        ['rewards_last','rewards_cur','rewards_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isInteger(Number(stage[key]))) &&
+        Number(stage.rewards_max)>0 && Number(stage.rewards_cur)>=Number(stage.rewards_max) && Number(stage.rewards_last)>=Number(stage.rewards_max));
+}
 function createState() {
-    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
+    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,dailyStages:null,progressAt:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
 }
 function consume(state, packet, profile, heroId) {
     if (!packet || typeof packet !== 'object' || !profile) return;
@@ -70,10 +84,13 @@ function consume(state, packet, profile, heroId) {
         if (Number(f.endBattle)===1) state.battle.ended=true;
         if (Number(f.close)===1) state.battle={active:false,ended:false,auto:false};
     }
-    const daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
-    if (daily && Number.isFinite(Number(daily.id)) && Number.isFinite(Number(daily.points_cur)) && Number.isFinite(Number(daily.points_max))) {
-        state.summary={...daily};
-        const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max]);
+    const stages=abyssProfileStages(packet.match_profile?.daily_stages);
+    let daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
+    if(stages){state.dailyStages=stages;daily=stages.find(stage=>Number(stage.points_cur)<Number(stage.points_max)) || stages[3];}
+    else if(validAbyssStage(daily))state.dailyStages=null;
+    if (validAbyssStage(daily)) {
+        state.summary={...daily};state.progressAt=Date.now();
+        const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max,state.summary.rewards_last,state.summary.rewards_cur]);
         if(signature!==state.rewardSignature){state.rewardSignature=signature;state.rewardSerial++;}
     }
     const after=JSON.stringify([state.phase,state.preparation?.opponent_prof,state.preparation?.opponent_id,state.confirmation?.opponent_id,state.confirmation?.accept]);
