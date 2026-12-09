@@ -46,7 +46,7 @@ function consume(state, packet, profile, heroId) {
     if (packet.builds) {
         const data = packet.builds;
         if (data.action === 'INIT') state.builds = {};
-        for (const build of Array.isArray(data.list)?data.list:[]) if (build && Number.isInteger(Number(build.id)) && Number(build.id)>=0) {
+        for (const build of Array.isArray(data.list)?data.list:[]) if (build && build.id!=null && Number.isInteger(Number(build.id)) && Number(build.id)>=0) {
             state.builds[String(build.id)] = {...state.builds[String(build.id)],...build,id:Number(build.id)};
         }
         if (data.currentId != null && Number.isInteger(Number(data.currentId))) state.current = Number(data.currentId);

@@ -11,6 +11,7 @@ function startAutoAbyss(options) {
     const world=/^([a-z0-9-]+)\.margonem\.(pl|com)$/.exec(w.location.hostname.toLowerCase());
     if(!world || ['www','forum','commons','new','dev-commons'].includes(world[1])) return;
     // __CORE__
+    // __BUILDS__
     // __CHARACTERS__
     // __QUEUE__
     // __QUEUE_UI__
@@ -25,18 +26,19 @@ function startAutoAbyss(options) {
     let characterQueue=null,sizeObserver=null;
     let profile=null,mappings={},buildSignature='',collecting=false,loadTimer=null,loop=null;
     const hero=()=>w.Engine?.hero?.d || w.hero;
-    const profileOf=()=>hero()?.id?w.location.hostname.toLowerCase()+':'+hero().id:null;
-    const ready=()=>!stopped && typeof w._g==='function' && !!hero()?.id && !!hookWrapper &&
+    const profileOf=()=>/^[1-9]\d*$/.test(String(hero()?.id??''))?w.location.hostname.toLowerCase()+':'+hero().id:null;
+    const buildSource=createAbyssBuildSource({w,state,read,write:(key,value)=>GM_setValue(key,value),getProfile:profileOf});
+    const ready=()=>!stopped && typeof w._g==='function' && !!profileOf() && !!hookWrapper &&
         (w.Engine?w.Engine.allInit!==false:w.g?.init==null||w.g.init>4) && !(w.Engine?.lock || w.g?.lock)?.check?.('logoff');
     function save(){try{GM_setValue(SETTINGS,{...config})}catch{say('Nie udało się zapisać ustawień.')}}
     function mappingKey(){return 'gogatki:auto-otchlan:builds:v1:'+profile}
     function updateProfile(){
         const next=profileOf();
-        if(next===profile)return;
+        if(next===profile){buildSource.sync();return;}
         profile=next;const revision=state.revision+1;Object.assign(state,createState(),{profile,revision});
         const stored=profile?read(mappingKey(),{}):{};
         mappings=stored&&typeof stored==='object'&&!Array.isArray(stored)?{...stored}:{};
-        buildSignature='';render();
+        buildSource.sync();buildSignature='';render();
     }
     function say(text){if(root)root.querySelector('[role=status]').textContent=text;else w.console?.debug('[Auto Otchłań]',text)}
     function pause(text){config.enabled=false;controller?.disable();save();say(text);render()}
@@ -49,19 +51,19 @@ function startAutoAbyss(options) {
     }
     function receive(packet){
         if(stopped||!packet)return;
-        updateProfile();consume(state,packet,profile,hero()?.id);
+        updateProfile();consume(state,packet,profile,hero()?.id);buildSource.observe(packet.builds);
         if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od '))) pause('Dzienny limit otchłani został osiągnięty.');
         render();
     }
-    function installHook(){
+    function installHook(force=false){
         const owner=w.Engine?.communication || w,key=w.Engine?'parseJSON':'parseInput';
-        if(typeof owner?.[key]!=='function'||owner[key]===hookWrapper)return;
-        const original=owner[key];
+        if(typeof owner?.[key]!=='function'||owner===hookOwner&&key===hookKey&&(!force||owner[key]===hookWrapper))return;
+        const original=owner[key],observedEngine=w.Engine;
         function wrapped(...args){
             if(!parserDepth)parserFailed=false;
             packets.push(snapshot(args[0]));parserDepth++;
             try{return original.apply(this,args)}catch(error){parserFailed=true;throw error}
-            finally{parserDepth--;if(!parserDepth){const queued=packets;packets=[];if(!parserFailed&&!stopped)for(const packet of queued)receive(packet)}}
+            finally{parserDepth--;if(!parserDepth){const queued=packets;packets=[];if(!parserFailed&&!stopped&&w.Engine===observedEngine&&(w.Engine?.communication||w)===owner)for(const packet of queued)receive(packet)}}
         }
         try{owner[key]=wrapped;if(owner[key]!==wrapped)return}catch{return}
         hookOwner=owner;hookKey=key;hookWrapper=wrapped;
@@ -70,12 +72,13 @@ function startAutoAbyss(options) {
     function request(command){
         return new Promise((resolve,reject)=>{
             if(stopped||!profile){reject(Error('Postać nie jest gotowa.'));return}
-            const requestedProfile=profile;let finished=false;
+            const requestedProfile=profile,requestedEngine=w.Engine,requestedOwner=w.Engine?.communication||w;let finished=false;
             const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);error?reject(error):resolve(response)};
             const cancel=()=>finish(Error('Zatrzymano dodatek.'));
             const timer=w.setTimeout(()=>finish(Error('Brak odpowiedzi serwera.')),10000);pendingRequests.add(cancel);
             try{w._g(command,response=>{
-                if(stopped||profileOf()!==requestedProfile){finish(Error('Zmieniono postać.'));return}
+                if(!stopped)updateProfile();
+                if(stopped||profileOf()!==requestedProfile||w.Engine!==requestedEngine||(w.Engine?.communication||w)!==requestedOwner){finish(Error('Zmieniono postać lub sesję gry.'));return}
                 const collectProblem=command==='match&a=collect' && (!response || typeof response!=='object' ? 'Gra nie potwierdziła odbioru nagród.' : response.alert || response.warning);
                 if(response?.e==='error'||response?.error||collectProblem){finish(Error(String(response?.error||collectProblem||response?.w||'Serwer odrzucił polecenie.')));return}
                 receive(snapshot(response));finish(null,response);
@@ -135,7 +138,7 @@ function startAutoAbyss(options) {
         root.querySelector('[data-enabled]').onchange=event=>{config.enabled=event.target.checked;if(!config.enabled&&characterQueue?.active())characterQueue.stop('Kolejka zatrzymana.');if(config.enabled)controller.changed();else controller.disable();save();say(config.enabled?'Automat włączony.':'Automat wyłączony.');render()};
         root.querySelector('[data-auto-f]').onchange=event=>{config.autoF=event.target.checked;controller.changed();save()};
         root.querySelector('[data-auto-collect]').onchange=event=>{config.autoCollect=event.target.checked;if(!config.autoCollect&&characterQueue?.active())characterQueue.stop('Wyłączono odbiór nagród. Kolejka zatrzymana.');config.autoCollect=event.target.checked;controller.collectChanged();save()};
-        root.querySelector('[data-refresh]').onclick=()=>{buildSignature='';render();say(Object.keys(state.builds).length?'Lista odświeżona.':'Otwórz zestawy postaci w grze, aby wczytać ich listę.')};
+        root.querySelector('[data-refresh]').onclick=()=>{installHook(true);buildSource.refresh(true);buildSignature='';render();say(Object.keys(state.builds).length?'Lista odświeżona.':'Otwórz zestawy postaci w grze, aby wczytać ich listę.')};
         root.querySelector('[data-collect]').onclick=async()=>{if(!ready()||collecting||controller.isBusy()||state.battle.active||state.phase===PHASE.BATTLING)return;const battle=state.battleSerial,summary=state.summary?{...state.summary}:null;collecting=true;render();try{await request('match&a=collect');if(state.battleSerial===battle)controller.rewardsCollected(summary);say('Skrzynki odebrane.')}catch(error){say(error.message)}finally{collecting=false;render()}};
         const control=root.querySelector('.control');control.onclick=collapse;control.oncontextmenu=event=>{event.preventDefault();collapse()};
         const header=root.querySelector('header');let drag=null;
@@ -149,7 +152,7 @@ function startAutoAbyss(options) {
     }
     function refresh(){
         if(stopped)return;
-        installHook();updateProfile();
+        installHook();updateProfile();buildSource.refresh();
         if(!host&&doc.body&&hero()?.id)mount();
         if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});characterQueue?.tick();render();void controller.tick()}
     }

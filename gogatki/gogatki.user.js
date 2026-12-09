@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gogatki — panel dodatków
 // @namespace    gogatek.local
-// @version      0.9.14
+// @version      0.9.15
 // @description  Wspólny panel i przełączniki dodatków do Margonem.
 // @match        https://*.margonem.pl/*
 // @match        https://*.margonem.com/*
@@ -34,12 +34,12 @@
     'use strict';
     const w = unsafeWindow;
     let enabled = false;
-    try { enabled = GM_getValue('gogatek:modules:v1', {})?.['proximity-build'] === true; } catch {}
+    try { const selected = GM_getValue('gogatek:modules:v1', {}); enabled = selected?.['proximity-build'] === true || selected?.['otchlan-plus'] === true; } catch {}
     if (!enabled || w.top !== w.self || w.__gogatkiEarlyBuilds) return;
     const bridge = {profile:null, engine:null, communication:null, builds:{}, current:null, received:false, complete:false, version:0};
     const restorers = [];
     let stopped = false, owner = null, tries = 0, timer, staged = null;
-    function profile(id = w.Engine?.hero?.d?.id) {
+    function profile(id = w.Engine ? w.Engine.hero?.d?.id : w.hero?.id) {
         return /^[1-9]\d*$/.test(String(id ?? '')) ? String(w.location.hostname).toLowerCase() + ':' + id : null;
     }
     function sync(next = profile()) {
@@ -51,7 +51,7 @@
     }
     bridge.peek = () => {
         sync();
-        if (bridge.profile && staged?.engine === w.Engine) { const data = staged.data; staged = null; observe(data, w.Engine.hero.d.id); }
+        if (bridge.profile && staged && staged.engine === w.Engine) { const data = staged.data; staged = null; observe(data, w.Engine ? w.Engine.hero?.d?.id : w.hero?.id); }
         return bridge;
     };
     function observe(data, identity) {
@@ -60,8 +60,8 @@
         if (!data || typeof data !== 'object') return;
         if (data.action === 'INIT') { bridge.builds = {}; bridge.complete = true; }
         if (Array.isArray(data.list)) {
-            for (const entry of data.list) if (entry && Number.isInteger(Number(entry.id)) && Number(entry.id) >= 0)
-                bridge.builds[entry.id] = {id:Number(entry.id), name:String(entry.name ?? bridge.builds[entry.id]?.name ?? '')};
+            for (const entry of data.list) if (entry && entry.id != null && Number.isInteger(Number(entry.id)) && Number(entry.id) >= 0)
+                bridge.builds[entry.id] = {...bridge.builds[entry.id], ...entry, id:Number(entry.id), name:String(entry.name ?? bridge.builds[entry.id]?.name ?? '')};
             bridge.received = true;
         }
         if (data.currentId != null) bridge.current = data.currentId;
@@ -70,22 +70,22 @@
     function hook() {
         if (stopped) return;
         bridge.peek();
-        const next = w.Engine?.communication;
-        if (!next || typeof next.parseJSON !== 'function' || next === owner) return;
+        const next = w.Engine?.communication || (!w.Engine ? w : null), key = w.Engine ? 'parseJSON' : 'parseInput';
+        if (!next || typeof next[key] !== 'function' || next === owner) return;
         if (owner) { staged = null; bridge.current = null; bridge.received = false; bridge.complete = false; bridge.version++; }
         owner = next; bridge.communication = next;
-        const observedEngine = w.Engine, original = next.parseJSON;
+        const observedEngine = w.Engine, original = next[key];
         function wrapped(...args) {
             let builds = null, identity = args[0]?.h?.id;
             try { if (args[0]?.builds) builds = JSON.parse(JSON.stringify(args[0].builds)); } catch {}
             const result = original.apply(this, args);
-            if (!stopped && w.Engine === observedEngine && w.Engine?.communication === next) {
-                try { observe(builds, identity ?? w.Engine?.hero?.d?.id); } catch (error) { console.warn('[Gogatki] Zestawy przy logowaniu:', error); }
+            if (!stopped && w.Engine === observedEngine && (w.Engine?.communication || w) === next) {
+                try { observe(builds, identity ?? (w.Engine ? w.Engine.hero?.d?.id : w.hero?.id)); } catch (error) { console.warn('[Gogatki] Zestawy przy logowaniu:', error); }
             }
             return result;
         }
-        next.parseJSON = wrapped;
-        restorers.push(() => { if (next.parseJSON === wrapped) next.parseJSON = original; });
+        next[key] = wrapped;
+        restorers.push(() => { if (next[key] === wrapped) next[key] = original; });
     }
     w.__gogatkiEarlyBuilds = bridge;
     hook();
