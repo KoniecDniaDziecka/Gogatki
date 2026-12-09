@@ -1,4 +1,4 @@
-// Otchłań+ 1.0.2 — moduł Gogatków na podstawie Gargonem.
+// Otchłań+ 1.1.0 — moduł Gogatków na podstawie Gargonem.
 GogatkiRuntime.register({id:'otchlan-plus',name:'Otchłań+',description:'Kolejka, akceptacja walk i zestawy w otchłani.',start() {
 function startAutoAbyss(options) {
     'use strict';
@@ -84,8 +84,9 @@ function consume(state, packet, profile, heroId) {
         if (Number(f.endBattle)===1) state.battle.ended=true;
         if (Number(f.close)===1) state.battle={active:false,ended:false,auto:false};
     }
-    if (packet.match_summary?.daily_stage) {
-        state.summary={...packet.match_summary.daily_stage};
+    const daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
+    if (daily && Number.isFinite(Number(daily.id)) && Number.isFinite(Number(daily.points_cur)) && Number.isFinite(Number(daily.points_max))) {
+        state.summary={...daily};
         const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max]);
         if(signature!==state.rewardSignature){state.rewardSignature=signature;state.rewardSerial++;}
     }
@@ -102,6 +103,7 @@ function createController(state, api) {
         if ((cooldown.get(command) ?? -Infinity)+2000>api.now()) return false;
         await api.delay(450+Math.random()*300);
         if (!valid(token,enabled) || !guard()) return false;
+        if(!['match&a=collect','match&a=main','match&a=signout'].includes(command) && api.allowQueueActions?.()===false)return false;
         cooldown.set(command,api.now()); api.status(text);
         await api.request(command);
         return true;
@@ -109,7 +111,7 @@ function createController(state, api) {
     const rewardKey=()=>state.profile+':'+state.rewardSerial;
     const canCollect=()=>[PHASE.NONE,PHASE.SEARCHING].includes(state.phase) && !state.battle.active && (api.canCollect?.() ?? true);
     async function autoCollect(token) {
-        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled;
+        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled,previousSummary=state.summary?{...state.summary}:null;
         let attempted=false;
         try {
             if(await action('match&a=collect','Odbieranie nagród z otchłani…',token,enabled,()=>{
@@ -117,6 +119,7 @@ function createController(state, api) {
                 attempted=true;return true;
             })) {
                 collected=state.battleSerial===battle?rewardKey():key;
+                api.onRewardsCollected?.({profile:token.profile,summary:state.summary,previousSummary});
                 api.status('Nagrody z otchłani odebrane.');
             }
         } catch(error) {
@@ -142,6 +145,7 @@ function createController(state, api) {
             }
             if (!settings().enabled) return;
             withdraw=false;
+            if(api.allowQueueActions?.()===false)return;
             if (state.phase===PHASE.NONE) {
                 if (!state.battle.active) await action('match&a=signin','Zapisywanie do kolejki…',token);
                 else if (state.battle.ended) await action('fight&a=nextmatch','Przechodzenie do kolejnej walki…',token);
@@ -167,7 +171,179 @@ function createController(state, api) {
         } catch(error) { if (valid(token)) api.pause('Automat zatrzymany: '+error.message); }
         finally { busy=false; }
     }
-    return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},collectChanged(){collected=null;syncedProfile=null;state.revision++;},rewardsCollected(){collected=rewardKey();},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
+    return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},collectChanged(){collected=null;syncedProfile=null;state.revision++;},rewardsCollected(previousSummary){collected=rewardKey();api.onRewardsCollected?.({profile:state.profile,summary:state.summary,previousSummary});},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
+}
+
+    // Character normalization and account-scoped native cache adapted from Gift.
+    function normalizeChars(data) {
+        if (!Array.isArray(data) || !data.length) throw Error('API zwróciło pustą listę postaci. Spróbuj ponownie.');
+        const chars = data.map(char => ({ id: Number(char.id), nick: String(char.nick ?? ''),
+            world: String(char.world ?? '').toLowerCase(), lvl: Number(char.lvl) || 0, prof: String(char.prof ?? '') }));
+        if (chars.some(char => !Number.isSafeInteger(char.id) || char.id <= 0 || !/^[a-z0-9-]+$/.test(char.world) || !char.nick)) {
+            throw Error('Nieznany format listy postaci.');
+        }
+        return [...new Map(chars.map(char => [`${char.world}:${char.id}`, char])).values()]
+            .sort((a, b) => a.world.localeCompare(b.world) || b.lvl - a.lvl || a.nick.localeCompare(b.nick));
+    }
+    function gameCharacters(storage, account) {
+        // Margonem keeps account-scoped lists here; never use another account's entry.
+        // The native list supports objects and [id,nick,world,lvl,prof,...] tuples.
+        if (!/^[1-9]\d*$/.test(String(account))) return [];
+        try {
+            const rows = JSON.parse(storage.getItem('Margonem') || 'null')?.charlist?.[String(account)];
+            if (!Array.isArray(rows)) return [];
+            const chars = [];
+            for (const row of rows) {
+                let entry;
+                if (Array.isArray(row)) {
+                    const [id,nick,world,lvl,prof] = row; entry = {id,nick,world,lvl,prof};
+                } else if (row && typeof row === 'object') {
+                    const nested = [row.character,row.char,row.hero,row.data,row.d,row.value].find(value => value && typeof value === 'object' && !Array.isArray(value));
+                    const value = Object.fromEntries(Object.entries(nested || row).map(([key,value]) => [key.toLowerCase(),value]));
+                    entry = {id:value.id ?? value.charid ?? value.characterid,
+                        nick:value.nick ?? value.nickname ?? value.name,
+                        world:value.world ?? value.server ?? value.worldname ?? value.servername,
+                        lvl:value.lvl ?? value.level, prof:value.prof ?? value.profession ?? value.class};
+                }
+                // One incomplete row must not hide the rest of the account's characters.
+                try { chars.push(...normalizeChars([entry])); } catch {}
+            }
+            return chars.length ? normalizeChars(chars) : [];
+        } catch { return []; }
+    }
+
+    function abyssDay(time=Date.now()) {
+    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(time));
+    return ['year','month','day'].map(type=>parts.find(p=>p.type===type).value).join('-');
+}
+function allAbyssStagesDone(stage) {
+    return stage && Number(stage.id)===3 && Number.isFinite(Number(stage.points_cur)) && Number.isFinite(Number(stage.points_max)) && Number(stage.points_max)>0 && Number(stage.points_cur)>=Number(stage.points_max);
+}
+const abyssCharKey=char=>char.world+':'+char.id;
+class AbyssCharacterQueue {
+    constructor({store,adapter,tabId,pageId,now=Date.now}) {Object.assign(this,{store,adapter,tabId,pageId,now});this.busy=false;this.destroyed=false;}
+    run(){return this.store.get('run',null)}
+    active(){const run=this.run();return !!run?.running && run.tabId===this.tabId}
+    save(run){run.updatedAt=this.now();this.store.set('run',run);this.adapter.notify?.(run.message)}
+    lease(){const old=this.store.get('lease',null),run=this.run(),current=this.adapter.context(),target=run?.queue?.[run.index];
+        if(old&&old.pageId!==this.pageId&&old.until>this.now()&&!(run?.phase==='switch'&&target&&abyssCharKey(current)===abyssCharKey(target)&&this.adapter.ready()))return false;
+        if(old?.pageId===this.pageId&&old.until>this.now()+15000)return true;
+        this.store.set('lease',{pageId:this.pageId,until:this.now()+30000});return true;}
+    release(){if(this.store.get('lease',null)?.pageId===this.pageId)this.store.set('lease',null)}
+    guard(run){const latest=this.run(),ctx=this.adapter.context();
+        if(this.destroyed||!latest?.running||latest.id!==run.id||latest.tabId!==this.tabId)throw Error('Przerwano kolejkę.');
+        if(this.store.get('lease',null)?.pageId!==this.pageId)throw Error('Kolejka jest już w innej karcie.');
+        if(run.account!==ctx.account)throw Error('Zmieniono konto. Kolejka zatrzymana.');
+        if(run.date!==abyssDay(this.now()))throw Error('Zmienił się dzień. Uruchom kolejkę ponownie.');
+        if(this.adapter.conflicting?.())throw Error('Najpierw zatrzymaj kolejkę Gift.');
+        return ctx;
+    }
+    start(characters){
+        const ctx=this.adapter.context();if(!ctx.account||!this.adapter.ready())throw Error('Postać nie jest gotowa.');
+        if(this.run()?.running)throw Error('Kolejka już działa.');if(this.adapter.conflicting?.())throw Error('Najpierw zatrzymaj kolejkę Gift.');
+        const queue=characters.map(c=>({...c}));if(!queue.length||queue.some(c=>!Number.isSafeInteger(c.id)||c.id<=0||!/^[a-z0-9-]+$/.test(c.world)))throw Error('Wybierz postacie do kolejki.');
+        this.adapter.bind?.();const run={id:this.pageId+':'+this.now(),account:ctx.account,date:abyssDay(this.now()),tabId:this.tabId,running:true,phase:'switch',queue,index:0,completed:[],from:{id:ctx.id,world:ctx.world},attempts:0,nextAt:0,previous:this.adapter.preferences(),message:'Uruchamianie kolejki…'};
+        this.save(run);this.adapter.hold();void this.tick();
+    }
+    stop(message='Kolejka zatrzymana.') {const run=this.run();if(run?.running&&run.tabId===this.tabId){this.save({...run,running:false,message});this.adapter.finish(run.previous);this.adapter.unbind?.()}this.release()}
+    allowsCombat(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;
+        const target=run.queue[run.index],ctx=this.adapter.context();return run.phase==='work'&&!!target&&abyssCharKey(ctx)===abyssCharKey(target)&&!this.adapter.completed(ctx)&&!allAbyssStagesDone(this.adapter.summary());}
+    allowsCollection(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;const target=run.queue[run.index];return run.phase==='work'&&!!target&&abyssCharKey(this.adapter.context())===abyssCharKey(target);}
+    async tick(){if(this.busy||this.destroyed)return;let run=this.run();if(!run?.running||run.tabId!==this.tabId)return;if(!this.lease())return;
+        this.busy=true;
+        try{const ctx=this.guard(run),target=run.queue[run.index];if(!target){this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
+            if(run.phase==='switch'){
+                if(abyssCharKey(ctx)===abyssCharKey(target)&&this.adapter.ready()){
+                    run.phase='work';run.attempts=0;run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);this.adapter.activate();return;
+                }
+                if(ctx.id&&run.from&&abyssCharKey(ctx)!==abyssCharKey(run.from))throw Error('Zmieniono postać poza kolejką.');
+                if(this.now()<run.nextAt||this.adapter.busy()||!this.adapter.canSwitch())return;
+                if(run.attempts>=3)throw Error('Nie udało się przelogować. Uruchom kolejkę ponownie.');
+                run.attempts++;run.nextAt=this.now()+15000;run.message='Przelogowanie na '+target.nick+' ('+target.world+'), próba '+run.attempts+'/3…';this.save(run);this.guard(run);
+                try{await this.adapter.switchCharacter(target,{retry:run.attempts>1,assert:()=>this.guard(run)})}catch(error){this.guard(run);run.message='Przelogowanie przerwane: '+error.message+' Ponowienie za 15 s.';this.save(run)}return;
+            }
+            if(!ctx.id)return;
+            if(abyssCharKey(ctx)!==abyssCharKey(target))throw Error('Zmieniono postać poza kolejką.');
+            if(!this.adapter.ready()||this.adapter.busy())return;
+            if((allAbyssStagesDone(this.adapter.summary())||this.adapter.completed(ctx))&&this.adapter.endedBattle()){this.adapter.closeEndedBattle();return}
+            if(!this.adapter.completed(ctx))return;
+            if(this.adapter.searching()){this.adapter.withdraw();return}
+            if(!this.adapter.safeToLeave())return;
+            this.guard(run);run.completed.push(abyssCharKey(target));run.index++;
+            if(run.index>=run.queue.length){this.save(run);this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
+            run.phase='switch';run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
+        }catch(error){if(!this.destroyed&&this.run()?.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId)this.stop(error.message)}finally{this.busy=false}
+    }
+    destroy(){this.destroyed=true;this.release()}
+}
+
+    function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status}) {
+    const doc=w.document,cookie=name=>{try{const value=doc.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));return value?decodeURIComponent(value.slice(name.length+1)):''}catch{return ''}};
+    const suffix=w.location.hostname.endsWith('.margonem.pl')?'pl':'com',account=cookie('user_id');
+    const area=root.querySelector('[data-character-queue]');
+    if(!/^[1-9]\d*$/.test(account)){area.textContent='Wybór postaci będzie dostępny po wczytaniu konta.';return null}
+    const prefix='gogatki:abyss:queue:v1:'+suffix+':'+account+':',store={get:(key,fallback)=>read(prefix+key,fallback),set:(key,value)=>GM_setValue(prefix+key,value)};
+    const uuid=()=>w.crypto.randomUUID?.()||Array.from(w.crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(36)).join('-');
+    const marker='\n__gogatki_abyss_queue__=',existing=/\n__gogatki_abyss_queue__=([a-zA-Z0-9-]+)(?=\n|$)/.exec(String(w.name)),tabId=existing?.[1]||uuid(),pageId=uuid();
+    const bind=()=>{if(!String(w.name).includes(marker+tabId))w.name=String(w.name)+marker+tabId},unbind=()=>{w.name=String(w.name).replace(marker+tabId,'')};
+    const context=()=>({id:Number(w.Engine?.hero?.d?.id||w.hero?.id),world:w.location.hostname.split('.')[0],account:cookie('user_id')});
+    let chars=store.get('chars',[]),settings=store.get('settings',{order:[],selected:[]}),loading=false,aborted=false,abort=null,renderKey='';
+    if(!Array.isArray(chars))chars=[];if(!settings||!Array.isArray(settings.order)||!Array.isArray(settings.selected))settings={order:[],selected:[]};
+    try{const native=gameCharacters(w.localStorage,account);if(!chars.length&&native.length)chars=native}catch{}
+    const completed=ctx=>{const proof=store.get('complete',{})[abyssCharKey(ctx)];return proof?.date===abyssDay()&&allAbyssStagesDone(proof.summary)};
+    const lock=()=>w.Engine?.lock||w.g?.lock;
+    const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,
+        busy:()=>controller.isBusy(),canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
+        safeToLeave:()=>state.phase===PHASE.NONE&&!state.battle.active&&!lock()?.check?.('battle'),searching:()=>state.phase===PHASE.SEARCHING,
+        summary:()=>state.summary,completed,endedBattle:()=>state.battle.active&&state.battle.ended,
+        closeEndedBattle(){const fn=w.Engine?.battle?.close||w.battle_close||w.closeBattle;if(typeof fn!=='function'){status('Zamknij zakończoną walkę, aby kontynuować kolejkę.');return}fn.call(w.Engine?.battle||w);state.battle={active:false,ended:false,auto:false};controller.changed()},
+        conflicting:()=>read('gogatki:gift:queue:v1:'+suffix+':'+account+':run',null)?.running===true,
+        preferences:()=>({autoCollect:config.autoCollect}),
+        activate(){config.enabled=true;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
+        hold(){config.enabled=false;controller.disable();save()},
+        withdraw(){if(config.enabled){config.enabled=false;controller.disable();save()}},
+        finish(previous){config.enabled=false;config.autoCollect=previous?.autoCollect===true;controller.disable();save()},bind,unbind,notify:text=>{renderKey='';status(text)},
+        async switchCharacter(char,{retry,assert}){
+            assert();const current=context();if(retry&&current.id===char.id&&current.world===char.world&&!ready()){w.location.reload();return}
+            if(lock()?.check?.('battle')||(!retry&&lock()?.check?.('logoff')))throw Error('Poczekaj na koniec walki lub wylogowania.');
+            if(typeof w.Engine?.changePlayer?.changePlayerRequest==='function')w.Engine.changePlayer.changePlayerRequest(char.id);
+            else if(!w.Engine){w._g('logoff&a=start');doc.cookie='mchar_id='+char.id+';path=/;domain=.margonem.'+suffix+';SameSite=Lax'+(w.location.protocol==='https:'?';Secure':'');await new Promise(r=>w.setTimeout(r,500));assert();w.location.replace('https://'+char.world+'.margonem.'+suffix+'/')}
+            else throw Error('Nie znaleziono mechanizmu zmiany postaci.');
+        }
+    }});
+    area.innerHTML='<div class="actions"><button type="button" data-load-characters>Wczytaj postacie</button></div><div class="character-list" data-character-list></div><div class="actions"><button type="button" data-start-queue>Uruchom kolejkę</button><button type="button" data-stop-queue>Zatrzymaj</button></div><p class="hint" data-queue-progress>Wybierz postacie i ustaw kolejność strzałkami.</p>';
+    function ordered(){const keys=[...new Set([...settings.order,...chars.map(abyssCharKey)])];return keys.map(key=>chars.find(c=>abyssCharKey(c)===key)).filter(Boolean)}
+    function saveSettings(){store.set('settings',settings);renderKey='';render()}
+    function render(){if(aborted)return;const run=queue.run(),running=!!run?.running,key=JSON.stringify([chars,settings,loading,running,run?.index,run?.phase,run?.message]);if(key===renderKey)return;renderKey=key;
+        area.querySelector('[data-load-characters]').disabled=loading||running;area.querySelector('[data-start-queue]').disabled=loading||running||!settings.selected.length;area.querySelector('[data-stop-queue]').disabled=!queue.active();
+        area.querySelector('[data-queue-progress]').textContent=run?.message||'Wybierz postacie i ustaw kolejność strzałkami.';
+        const list=area.querySelector('[data-character-list]');list.replaceChildren();const entries=ordered();
+        for(const [index,char]of entries.entries()){
+            const key=abyssCharKey(char),row=doc.createElement('div');row.className='character-row';row.dataset.character=key;const label=doc.createElement('label'),input=doc.createElement('input');input.type='checkbox';input.checked=settings.selected.includes(key);input.disabled=running;input.setAttribute('aria-label','Wybierz '+char.nick+' ('+char.world+')');
+            input.onchange=()=>{settings.selected=input.checked?[...new Set([...settings.selected,key])]:settings.selected.filter(k=>k!==key);saveSettings()};const text=doc.createElement('span');text.textContent=(index+1)+'. '+char.nick+' ('+char.world+')';label.append(input,text);row.append(label);
+            for(const [delta,glyph,title]of [[-1,'M6 14l6-6 6 6','Przesuń w górę'],[1,'M6 10l6 6 6-6','Przesuń w dół']]){const button=doc.createElement('button');button.type='button';button.title=title;button.setAttribute('aria-label',title+' — '+char.nick);button.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="'+glyph+'"/></svg>';button.disabled=running||index+delta<0||index+delta>=entries.length;button.onclick=()=>{const order=entries.map(abyssCharKey);[order[index],order[index+delta]]=[order[index+delta],order[index]];settings.order=order;saveSettings()};row.append(button)}list.append(row);
+        }
+    }
+    area.querySelector('[data-load-characters]').onclick=async()=>{
+        if(loading||queue.run()?.running)return;if(cookie('user_id')!==account){status('Zmieniono konto. Odśwież grę.');return}loading=true;abort=new AbortController();render();const originalAccount=account;
+        try{
+            const native=gameCharacters(w.localStorage,account);if(native.length){chars=native;store.set('chars',chars);renderKey='';render()}
+            const token=cookie('hs3');if(!token&&!chars.length)throw Error('Otwórz wybór postaci w grze i ponów wczytywanie.');
+            if(token){const timer=w.setTimeout(()=>abort.abort(),15000);try{
+                const response=await w.fetch('https://public-api.margonem.'+suffix+'/account/charlist?hs3='+encodeURIComponent(token),{credentials:'include',signal:abort.signal});
+                if(cookie('user_id')!==originalAccount)throw Error('Zmieniono konto.');if(!response.ok)throw Error('Nie udało się pobrać postaci (HTTP '+response.status+').');
+                chars=normalizeChars(await response.json());store.set('chars',chars);
+            }finally{w.clearTimeout(timer)}}
+            settings.order=[...new Set([...settings.order,...chars.map(abyssCharKey)])].filter(key=>chars.some(c=>abyssCharKey(c)===key));settings.selected=settings.selected.filter(key=>chars.some(c=>abyssCharKey(c)===key));store.set('settings',settings);status('Lista postaci wczytana. Zaznacz postacie i ustaw kolejność.');
+        }catch(error){if(!aborted)status((chars.length?'Zachowano poprzednią listę. ':'')+error.message)}finally{loading=false;abort=null;renderKey='';render()}
+    };
+    area.querySelector('[data-start-queue]').onclick=()=>{try{if(cookie('user_id')!==account)throw Error('Zmieniono konto. Odśwież grę.');queue.start(ordered().filter(c=>settings.selected.includes(abyssCharKey(c))));render()}catch(error){status(error.message)}};
+    area.querySelector('[data-stop-queue]').onclick=()=>{queue.stop();render()};render();
+    return {active:()=>queue.active(),allowsCombat:()=>queue.allowsCombat(),allowsCollection:()=>queue.allowsCollection(),stop:message=>queue.stop(message),
+        tick(){void queue.tick();render()},
+        recordCollection({profile,summary,previousSummary}){if(allAbyssStagesDone(previousSummary))summary=previousSummary;const ctx=context();if(ctx.account!==account)return;if(profile!==w.location.hostname.toLowerCase()+':'+ctx.id||!allAbyssStagesDone(summary))return;const done=store.get('complete',{});done[abyssCharKey(ctx)]={date:abyssDay(),summary:{...summary}};store.set('complete',done)},
+        destroy(){aborted=true;abort?.abort();queue.destroy()}
+    };
 }
 
     const SETTINGS='gogatki:auto-otchlan:settings:v1';
@@ -178,6 +354,7 @@ function createController(state, api) {
     config.enabled=config.enabled===true;config.autoF=config.autoF===true;config.autoCollect=config.autoCollect===true;config.collapsed=config.collapsed===true;
     const state=createState(),restorers=[],pendingRequests=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
+    let characterQueue=null,sizeObserver=null;
     let profile=null,mappings={},buildSignature='',collecting=false,loadTimer=null,loop=null;
     const hero=()=>w.Engine?.hero?.d || w.hero;
     const profileOf=()=>hero()?.id?w.location.hostname.toLowerCase()+':'+hero().id:null;
@@ -200,7 +377,7 @@ function createController(state, api) {
         if(!packet||typeof packet!=='object')return null;
         try{return JSON.parse(JSON.stringify({builds:packet.builds,f:packet.f,matchmaking_state:packet.matchmaking_state,
             matchmaking_confirmation:packet.matchmaking_confirmation,matchmaking_preparation:packet.matchmaking_preparation,
-            match_summary:packet.match_summary,msg:packet.msg}))}catch{return null}
+            match_summary:packet.match_summary,match_main:packet.match_main,match_profile:packet.match_profile,msg:packet.msg}))}catch{return null}
     }
     function receive(packet){
         if(stopped||!packet)return;
@@ -231,13 +408,16 @@ function createController(state, api) {
             const timer=w.setTimeout(()=>finish(Error('Brak odpowiedzi serwera.')),10000);pendingRequests.add(cancel);
             try{w._g(command,response=>{
                 if(stopped||profileOf()!==requestedProfile){finish(Error('Zmieniono postać.'));return}
-                if(response?.e==='error'||response?.error){finish(Error(String(response.error||response.w||'Serwer odrzucił polecenie.')));return}
+                const collectProblem=command==='match&a=collect' && (!response || typeof response!=='object' ? 'Gra nie potwierdziła odbioru nagród.' : response.alert || response.warning);
+                if(response?.e==='error'||response?.error||collectProblem){finish(Error(String(response?.error||collectProblem||response?.w||'Serwer odrzucił polecenie.')));return}
                 receive(snapshot(response));finish(null,response);
             })}catch(error){finish(error)}
         });
     }
     controller=createController(state,{settings:()=>config,mappings:()=>mappings,ready,now:()=>Date.now(),
-        canCollect:()=>!collecting && !(w.Engine?.lock || w.g?.lock)?.check?.('battle'),
+        allowQueueActions:()=>characterQueue?.allowsCombat()!==false,
+        onRewardsCollected:proof=>characterQueue?.recordCollection(proof),
+        canCollect:()=>characterQueue?.allowsCollection()!==false && !collecting && !(w.Engine?.lock || w.g?.lock)?.check?.('battle'),
         heroProf:()=>hero()?.prof,item,skillsOpen:()=>w.Engine?!!w.Engine.skills:doc.getElementById('skills')?.style.display==='block',
         delay:ms=>new Promise(resolve=>w.setTimeout(resolve,ms)),request,status:say,pause});
     const icon='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="8" ry="10"/><ellipse cx="12" cy="12" rx="4.5" ry="6.5"/><path d="M10 10c3-4 6 3 2 5M3 19l3-3m12-8 3-3"/></svg>';
@@ -278,17 +458,17 @@ function createController(state, api) {
             button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.control{display:flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;color:#12c9bd;background:none;border:0}
             main{padding:8px;max-height:calc(100vh - 30px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}.switch{display:flex;align-items:center;gap:6px;margin:6px 0}
             input[type=checkbox]{appearance:none;display:inline-grid;place-content:center;width:14px;height:14px;margin:0;border:1px solid #668298;border-radius:3px;background:#171b20}input:checked:after{content:'';width:8px;height:5px;border-left:2px solid #12c9bd;border-bottom:2px solid #12c9bd;transform:rotate(-45deg) translateY(-1px)}
-            .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row span{flex:1}.row select{width:152px;min-width:0}h3{margin:9px 0 5px;color:#12c9bd;font-weight:600}.hint,[data-character]{font-size:11px;color:#b1c0cb}.hint{margin:7px 0}.phase{margin-top:8px;color:#12c9bd}[role=status]{font-size:11px;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:5px;margin-top:8px}.actions button{flex:1;background:#38566c;border-color:#6d879a}
+            .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row span{flex:1}.row select{width:152px;min-width:0}h3{margin:9px 0 5px;color:#12c9bd;font-weight:600}.hint,[data-character]{font-size:11px;color:#b1c0cb}.hint{margin:7px 0}.phase{margin-top:8px;color:#12c9bd}[role=status]{font-size:11px;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:5px;margin-top:8px}.actions button{flex:1;background:#38566c;border-color:#6d879a}.character-list{max-height:210px;overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}.character-row{display:flex;align-items:center;gap:3px;margin:5px 0}.character-row label{display:flex;align-items:center;gap:5px;flex:1;min-width:0}.character-row span{overflow-wrap:anywhere;font-size:11px}.character-row button{display:flex;padding:3px}.character-row input{flex-shrink:0}
             .collapsed{width:28px;height:28px}.collapsed header{height:26px;justify-content:center;padding:0}.collapsed header strong{display:none}.collapsed .control{width:26px;height:26px}
-        </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><label class="switch"><input type="checkbox" data-auto-collect>Automatycznie odbieraj nagrody</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Automatycznie: dobór po nazwie zestawu; bez dopasowania zostaje aktualny.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
+        </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><label class="switch"><input type="checkbox" data-auto-collect>Automatycznie odbieraj nagrody</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Automatycznie: dobór po nazwie zestawu; bez dopasowania zostaje aktualny.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><details><summary>Postacie i kolejność</summary><div data-character-queue></div></details><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
         root.querySelector('[data-title]').textContent=title;
         root.querySelector('.control').setAttribute('aria-label','Zwiń lub rozwiń '+title);
         for(const [prof,label]of Object.entries(PROFESSIONS)){const row=doc.createElement('label');row.className='row';const text=doc.createElement('span');text.textContent=label;const select=doc.createElement('select');select.dataset.prof=prof;select.setAttribute('aria-label','Zestaw — '+label);select.onchange=()=>{mappings[prof]=select.value;try{GM_setValue(mappingKey(),{...mappings})}catch{say('Nie udało się zapisać zestawu.')}controller.changed()};row.append(text,select);root.querySelector('[data-builds]').append(row)}
-        root.querySelector('[data-enabled]').onchange=event=>{config.enabled=event.target.checked;if(config.enabled)controller.changed();else controller.disable();save();say(config.enabled?'Automat włączony.':'Automat wyłączony.');render()};
+        root.querySelector('[data-enabled]').onchange=event=>{config.enabled=event.target.checked;if(!config.enabled&&characterQueue?.active())characterQueue.stop('Kolejka zatrzymana.');if(config.enabled)controller.changed();else controller.disable();save();say(config.enabled?'Automat włączony.':'Automat wyłączony.');render()};
         root.querySelector('[data-auto-f]').onchange=event=>{config.autoF=event.target.checked;controller.changed();save()};
-        root.querySelector('[data-auto-collect]').onchange=event=>{config.autoCollect=event.target.checked;controller.collectChanged();save()};
+        root.querySelector('[data-auto-collect]').onchange=event=>{config.autoCollect=event.target.checked;if(!config.autoCollect&&characterQueue?.active())characterQueue.stop('Wyłączono odbiór nagród. Kolejka zatrzymana.');config.autoCollect=event.target.checked;controller.collectChanged();save()};
         root.querySelector('[data-refresh]').onclick=()=>{buildSignature='';render();say(Object.keys(state.builds).length?'Lista odświeżona.':'Otwórz zestawy postaci w grze, aby wczytać ich listę.')};
-        root.querySelector('[data-collect]').onclick=async()=>{if(!ready()||collecting||controller.isBusy()||state.battle.active||state.phase===PHASE.BATTLING)return;const battle=state.battleSerial;collecting=true;render();try{await request('match&a=collect');if(state.battleSerial===battle)controller.rewardsCollected();say('Skrzynki odebrane.')}catch(error){say(error.message)}finally{collecting=false;render()}};
+        root.querySelector('[data-collect]').onclick=async()=>{if(!ready()||collecting||controller.isBusy()||state.battle.active||state.phase===PHASE.BATTLING)return;const battle=state.battleSerial,summary=state.summary?{...state.summary}:null;collecting=true;render();try{await request('match&a=collect');if(state.battleSerial===battle)controller.rewardsCollected(summary);say('Skrzynki odebrane.')}catch(error){say(error.message)}finally{collecting=false;render()}};
         const control=root.querySelector('.control');control.onclick=collapse;control.oncontextmenu=event=>{event.preventDefault();collapse()};
         const header=root.querySelector('header');let drag=null;
         header.addEventListener('pointerdown',event=>{if(event.button!==0||event.target.closest('button'))return;const r=host.getBoundingClientRect();drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:r.left,top:r.top};header.setPointerCapture(event.pointerId);event.preventDefault();event.stopPropagation()});
@@ -296,14 +476,16 @@ function createController(state, api) {
         const end=event=>{if(!drag||drag.id!==event.pointerId)return;drag=null;const r=host.getBoundingClientRect();config.x=r.left;config.y=r.top;save();if(header.hasPointerCapture(event.pointerId))header.releasePointerCapture(event.pointerId)};
         for(const type of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(type,end);
         doc.body.append(host);updateProfile();layout();render();
+        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});
+        sizeObserver=new ResizeObserver(place);sizeObserver.observe(root.querySelector('section'));
     }
     function refresh(){
         if(stopped)return;
         installHook();updateProfile();
         if(!host&&doc.body&&hero()?.id)mount();
-        if(host){render();void controller.tick()}
+        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say});characterQueue?.tick();render();void controller.tick()}
     }
-    function destroy(){if(stopped)return;stopped=true;controller.destroy();w.clearInterval(loadTimer);w.clearInterval(loop);for(const cancel of [...pendingRequests])cancel();for(const restore of restorers.reverse())restore();host?.remove();w.removeEventListener('resize',place);delete w.__gogatkiAutoAbyss}
+    function destroy(){if(stopped)return;stopped=true;sizeObserver?.disconnect();characterQueue?.destroy();controller.destroy();w.clearInterval(loadTimer);w.clearInterval(loop);for(const cancel of [...pendingRequests])cancel();for(const restore of restorers.reverse())restore();host?.remove();w.removeEventListener('resize',place);delete w.__gogatkiAutoAbyss}
     w.__gogatkiAutoAbyss=Object.freeze({destroy});
     w.addEventListener('resize',place);w.addEventListener('pagehide',destroy,{once:true});
     installHook();refresh();

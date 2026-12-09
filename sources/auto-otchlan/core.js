@@ -70,8 +70,9 @@ function consume(state, packet, profile, heroId) {
         if (Number(f.endBattle)===1) state.battle.ended=true;
         if (Number(f.close)===1) state.battle={active:false,ended:false,auto:false};
     }
-    if (packet.match_summary?.daily_stage) {
-        state.summary={...packet.match_summary.daily_stage};
+    const daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
+    if (daily && Number.isFinite(Number(daily.id)) && Number.isFinite(Number(daily.points_cur)) && Number.isFinite(Number(daily.points_max))) {
+        state.summary={...daily};
         const signature=JSON.stringify([state.battleSerial,state.summary.id,state.summary.points_cur,state.summary.points_max]);
         if(signature!==state.rewardSignature){state.rewardSignature=signature;state.rewardSerial++;}
     }
@@ -88,6 +89,7 @@ function createController(state, api) {
         if ((cooldown.get(command) ?? -Infinity)+2000>api.now()) return false;
         await api.delay(450+Math.random()*300);
         if (!valid(token,enabled) || !guard()) return false;
+        if(!['match&a=collect','match&a=main','match&a=signout'].includes(command) && api.allowQueueActions?.()===false)return false;
         cooldown.set(command,api.now()); api.status(text);
         await api.request(command);
         return true;
@@ -95,7 +97,7 @@ function createController(state, api) {
     const rewardKey=()=>state.profile+':'+state.rewardSerial;
     const canCollect=()=>[PHASE.NONE,PHASE.SEARCHING].includes(state.phase) && !state.battle.active && (api.canCollect?.() ?? true);
     async function autoCollect(token) {
-        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled;
+        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled,previousSummary=state.summary?{...state.summary}:null;
         let attempted=false;
         try {
             if(await action('match&a=collect','Odbieranie nagród z otchłani…',token,enabled,()=>{
@@ -103,6 +105,7 @@ function createController(state, api) {
                 attempted=true;return true;
             })) {
                 collected=state.battleSerial===battle?rewardKey():key;
+                api.onRewardsCollected?.({profile:token.profile,summary:state.summary,previousSummary});
                 api.status('Nagrody z otchłani odebrane.');
             }
         } catch(error) {
@@ -128,6 +131,7 @@ function createController(state, api) {
             }
             if (!settings().enabled) return;
             withdraw=false;
+            if(api.allowQueueActions?.()===false)return;
             if (state.phase===PHASE.NONE) {
                 if (!state.battle.active) await action('match&a=signin','Zapisywanie do kolejki…',token);
                 else if (state.battle.ended) await action('fight&a=nextmatch','Przechodzenie do kolejnej walki…',token);
@@ -153,5 +157,5 @@ function createController(state, api) {
         } catch(error) { if (valid(token)) api.pause('Automat zatrzymany: '+error.message); }
         finally { busy=false; }
     }
-    return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},collectChanged(){collected=null;syncedProfile=null;state.revision++;},rewardsCollected(){collected=rewardKey();},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
+    return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},collectChanged(){collected=null;syncedProfile=null;state.revision++;},rewardsCollected(previousSummary){collected=rewardKey();api.onRewardsCollected?.({profile:state.profile,summary:state.summary,previousSummary});},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
 }
