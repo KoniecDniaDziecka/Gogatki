@@ -1,4 +1,4 @@
-function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status,request,inspecting}) {
+function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status,request,reportError,inspecting}) {
     const doc=w.document,cookie=name=>{try{const value=doc.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));return value?decodeURIComponent(value.slice(name.length+1)):''}catch{return ''}};
     const suffix=w.location.hostname.endsWith('.margonem.pl')?'pl':'com',account=cookie('user_id');
     const area=root.querySelector('[data-character-queue]');
@@ -33,7 +33,7 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
         finally{inspecting(false)}
     }
     const lock=()=>w.Engine?.lock||w.g?.lock;
-    const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,
+    const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,reportError:(error,run)=>reportError?.(error,'kolejka: '+run.phase),
         busy:()=>controller.isBusy(),statusKnown,navigationKnown:()=>state.phase!==null,
         async inspectNavigation(){inspecting(true);try{await request('match&a=main')}finally{inspecting(false)}},
         inspectStatus,needsRewardRefresh:()=>state.rewardCheckPending,canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,

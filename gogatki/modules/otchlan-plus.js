@@ -1,10 +1,10 @@
-// Otchłań+ 1.1.8 — moduł Gogatków na podstawie Gargonem.
+// Otchłań+ 1.1.9 — moduł Gogatków na podstawie Gargonem.
 GogatkiRuntime.register({id:'otchlan-plus',name:'Otchłań+',description:'Kolejka, akceptacja walk i zestawy w otchłani.',start() {
 function startAutoAbyss(options) {
     'use strict';
     options=options || {};
     const w=unsafeWindow,doc=w.document;
-    const title=options.title || 'Auto Otchłań';
+    const title=options.title || 'Auto Otchłań',version='1.1.9';
     if(w.top!==w.self) return;
     if(w.__gogatkiAutoAbyss) {
         if(options.panel && typeof w.__gogatkiAutoAbyss.destroy==='function') w.__gogatkiAutoAbyss.destroy();
@@ -369,13 +369,13 @@ class AbyssCharacterQueue {
             this.guard(run);if(!run.completed.includes(abyssCharKey(target)))run.completed.push(abyssCharKey(target));run.index++;
             if(run.index>=run.queue.length){this.save(run);this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
             run.phase='switch';run.navigationChecked=false;run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
-        }catch(error){if(!this.destroyed&&this.run()?.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId)this.stop(error.message)}finally{this.busy=false}
+        }catch(error){const current=this.run();if(!this.destroyed&&current?.running&&current.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId){try{this.adapter.reportError?.(error,run)}catch{}this.stop(error.message)}}finally{this.busy=false}
     }
     destroy(){this.destroyed=true;this.release()}
 }
 
 
-    function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status,request,inspecting}) {
+    function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status,request,reportError,inspecting}) {
     const doc=w.document,cookie=name=>{try{const value=doc.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));return value?decodeURIComponent(value.slice(name.length+1)):''}catch{return ''}};
     const suffix=w.location.hostname.endsWith('.margonem.pl')?'pl':'com',account=cookie('user_id');
     const area=root.querySelector('[data-character-queue]');
@@ -410,7 +410,7 @@ class AbyssCharacterQueue {
         finally{inspecting(false)}
     }
     const lock=()=>w.Engine?.lock||w.g?.lock;
-    const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,
+    const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,reportError:(error,run)=>reportError?.(error,'kolejka: '+run.phase),
         busy:()=>controller.isBusy(),statusKnown,navigationKnown:()=>state.phase!==null,
         async inspectNavigation(){inspecting(true);try{await request('match&a=main')}finally{inspecting(false)}},
         inspectStatus,needsRewardRefresh:()=>state.rewardCheckPending,canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
@@ -492,7 +492,8 @@ class AbyssCharacterQueue {
     config.enabled=config.enabled===true;config.autoF=config.autoF===true;config.autoCollect=config.autoCollect===true;config.collapsed=config.collapsed===true;
     const state=createState(),restorers=[],pendingRequests=new Set(),mainReads=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
-    let characterQueue=null,sizeObserver=null;
+    let characterQueue=null,sizeObserver=null,exitScope=null;
+    const closeOwners=new WeakSet(),reportedErrors=new WeakSet();
     let profile=null,mappings={},buildSignature='',collecting=false,checkingRewards=false,loadTimer=null,loop=null;
     const hero=()=>w.Engine?.hero?.d || w.hero;
     const profileOf=()=>/^[1-9]\d*$/.test(String(hero()?.id??''))?w.location.hostname.toLowerCase()+':'+hero().id:null;
@@ -510,6 +511,30 @@ class AbyssCharacterQueue {
         buildSource.sync();buildSignature='';render();
     }
     function say(text){if(root)root.querySelector('[role=status]').textContent=text;else w.console?.debug('[Auto Otchłań]',text)}
+    function reportError(error,stage){
+        if(error&&typeof error==='object'){if(reportedErrors.has(error))return;reportedErrors.add(error);}
+        w.console?.error?.('['+title+' '+version+'] '+stage,error);
+    }
+    function ownsClose(scope,owner){
+        return scope && !stopped && scope.profile===profileOf() && scope.engine===w.Engine && scope.battle===owner && scope.serial===state.battleSerial && (scope.pending||scope.confirmed);
+    }
+    function releaseCloseScope(scope){
+        queueMicrotask(()=>{if(exitScope===scope&&!scope.pending&&scope.handled)exitScope=null;});
+    }
+    function installNativeCloseAdapter(){
+        const owner=w.Engine?.battle,original=owner?.close;
+        if(!owner||typeof original!=='function'||closeOwners.has(owner))return;
+        function compatibleClose(...args){
+            const scope=exitScope,owned=ownsClose(scope,owner);
+            // A server-confirmed exit is an automatic UI close, including through other addons' wrappers.
+            if(owned&&scope.confirmed&&args[0]==null)args[0]={auto:true};
+            const result=original.apply(this,args);
+            if(owned&&scope.confirmed){scope.handled=true;releaseCloseScope(scope);}
+            return result;
+        }
+        try{owner.close=compatibleClose;if(owner.close!==compatibleClose)return}catch{return}
+        closeOwners.add(owner);restorers.push(()=>{if(owner.close===compatibleClose)owner.close=original});
+    }
     function pause(text){if(characterQueue?.active())characterQueue.stop(text);config.enabled=false;controller?.disable();save();say(text);render()}
     function snapshot(packet){
         if(!packet||typeof packet!=='object')return null;
@@ -520,6 +545,7 @@ class AbyssCharacterQueue {
     function receive(packet){
         if(stopped||!packet)return;
         updateProfile();consume(state,packet,profile,hero()?.id);buildSource.observe(packet.builds);
+        if(packet.f?.close&&packet.f.close!=='0'&&ownsClose(exitScope,w.Engine?.battle))exitScope.confirmed=true;
         if([...mainReads].some(scope=>scope.profile===profile&&scope.engine===w.Engine&&scope.owner===(w.Engine?.communication||w)))confirmAbyssMainState(state,packet);
         if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od '))){
             if(characterQueue?.active()){
@@ -534,7 +560,9 @@ class AbyssCharacterQueue {
         const original=owner[key],observedEngine=w.Engine;
         function wrapped(...args){
             if(!parserDepth)parserFailed=false;
-            packets.push(snapshot(args[0]));parserDepth++;
+            const packet=snapshot(args[0]);
+            if(packet?.f?.close&&packet.f.close!=='0'&&w.Engine===observedEngine&&(w.Engine?.communication||w)===owner&&ownsClose(exitScope,w.Engine?.battle))exitScope.confirmed=true;
+            packets.push(packet);parserDepth++;
             try{return original.apply(this,args)}catch(error){parserFailed=true;throw error}
             finally{parserDepth--;if(!parserDepth){const queued=packets;packets=[];if(!parserFailed&&!stopped&&w.Engine===observedEngine&&(w.Engine?.communication||w)===owner)for(const packet of queued)receive(packet)}}
         }
@@ -546,8 +574,15 @@ class AbyssCharacterQueue {
         return new Promise((resolve,reject)=>{
             if(stopped||!profile){reject(Error('Postać nie jest gotowa.'));return}
             const requestedProfile=profile,requestedEngine=w.Engine,requestedOwner=w.Engine?.communication||w;let finished=false;
+            const closeScope=command==='fight&a=exit'?{profile:requestedProfile,engine:requestedEngine,battle:requestedEngine?.battle,serial:state.battleSerial,pending:true,confirmed:false,handled:false}:null;
+            if(closeScope){exitScope=closeScope;installNativeCloseAdapter();}
             const mainScope=command==='match&a=main'?{profile:requestedProfile,engine:requestedEngine,owner:requestedOwner}:null;if(mainScope)mainReads.add(mainScope);
-            const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);mainReads.delete(mainScope);error?reject(error):resolve(response)};
+            const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);mainReads.delete(mainScope);if(closeScope){closeScope.pending=false;if(error&&!closeScope.confirmed&&exitScope===closeScope)exitScope=null;else releaseCloseScope(closeScope);}if(error&&!stopped)reportError(error,'żądanie '+command);
+                if(error?.name==='TypeError'){
+                    const step=command==='fight&a=exit'?'Zamykanie walki':command==='match&a=collect'?'Odbiór nagród':'Sprawdzanie stanu gry';
+                    error=new Error(step+': '+error.message,{cause:error});
+                }
+                error?reject(error):resolve(response)};
             const cancel=()=>finish(Error('Zatrzymano dodatek.'));
             const timer=w.setTimeout(()=>finish(Error('Brak odpowiedzi serwera.')),10000);pendingRequests.add(cancel);
             try{w._g(command,response=>{
@@ -594,7 +629,7 @@ class AbyssCharacterQueue {
         }
     }
     function mount(){
-        host=doc.createElement('div');host.id='gogatki-auto-otchlan';host.style.cssText='all:initial;position:fixed;z-index:2147483000;';root=host.attachShadow({mode:'open'});
+        host=doc.createElement('div');host.id='gogatki-auto-otchlan';host.dataset.gogatkiVersion=version;host.style.cssText='all:initial;position:fixed;z-index:2147483000;';root=host.attachShadow({mode:'open'});
         root.innerHTML=`<style>
             :host{font:12px Arial,sans-serif;color:#c7d0d9}*{box-sizing:border-box;font:inherit;text-shadow:none;-webkit-text-stroke:0}[hidden]{display:none!important}
             section{width:min(280px,100vw);background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif}
@@ -621,17 +656,17 @@ class AbyssCharacterQueue {
         const end=event=>{if(!drag||drag.id!==event.pointerId)return;drag=null;const r=host.getBoundingClientRect();config.x=r.left;config.y=r.top;save();if(header.hasPointerCapture(event.pointerId))header.releasePointerCapture(event.pointerId)};
         for(const type of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(type,end);
         doc.body.append(host);updateProfile();layout();render();
-        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,inspecting:value=>{checkingRewards=value}});
+        characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,reportError,inspecting:value=>{checkingRewards=value}});
         sizeObserver=new ResizeObserver(place);sizeObserver.observe(root.querySelector('section'));
     }
     function refresh(){
         if(stopped)return;
-        installHook();updateProfile();buildSource.refresh();
+        installHook();installNativeCloseAdapter();updateProfile();buildSource.refresh();
         if(!host&&doc.body&&hero()?.id)mount();
-        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,inspecting:value=>{checkingRewards=value}});characterQueue?.tick();render();void controller.tick()}
+        if(host){if(!characterQueue)characterQueue=installAbyssCharacterQueue({w,root,state,config,controller,ready,read,save,status:say,request,reportError,inspecting:value=>{checkingRewards=value}});characterQueue?.tick();render();void controller.tick()}
     }
     function destroy(){if(stopped)return;stopped=true;sizeObserver?.disconnect();characterQueue?.destroy();controller.destroy();w.clearInterval(loadTimer);w.clearInterval(loop);for(const cancel of [...pendingRequests])cancel();for(const restore of restorers.reverse())restore();host?.remove();w.removeEventListener('resize',place);delete w.__gogatkiAutoAbyss}
-    w.__gogatkiAutoAbyss=Object.freeze({destroy});
+    w.__gogatkiAutoAbyss=Object.freeze({destroy,version});
     w.addEventListener('resize',place);w.addEventListener('pagehide',destroy,{once:true});
     installHook();refresh();
     loadTimer=w.setInterval(()=>{installHook();if(hookWrapper){w.clearInterval(loadTimer);loadTimer=null}},10);

@@ -1,10 +1,12 @@
 """Package the Gargonem Auto Abyss extraction without external runtime dependencies."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-version='1.1.8'
+version='1.1.9'
 core=(root/'sources/auto-otchlan/core.js').read_text()
 runtime=(root/'sources/auto-otchlan/runtime.js').read_text()
 assert runtime.count('// __CORE__')==1
+assert runtime.count('__AUTO_ABYSS_VERSION__')==1
+runtime=runtime.replace('__AUTO_ABYSS_VERSION__',version)
 url='https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/standalone/auto-otchlan.user.js'
 header=f'''// ==UserScript==
 // @name         Auto Otchłań — samodzielny (SI/NI)

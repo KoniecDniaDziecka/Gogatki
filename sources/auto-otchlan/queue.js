@@ -90,7 +90,7 @@ class AbyssCharacterQueue {
             this.guard(run);if(!run.completed.includes(abyssCharKey(target)))run.completed.push(abyssCharKey(target));run.index++;
             if(run.index>=run.queue.length){this.save(run);this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
             run.phase='switch';run.navigationChecked=false;run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
-        }catch(error){if(!this.destroyed&&this.run()?.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId)this.stop(error.message)}finally{this.busy=false}
+        }catch(error){const current=this.run();if(!this.destroyed&&current?.running&&current.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId){try{this.adapter.reportError?.(error,run)}catch{}this.stop(error.message)}}finally{this.busy=false}
     }
     destroy(){this.destroyed=true;this.release()}
 }
