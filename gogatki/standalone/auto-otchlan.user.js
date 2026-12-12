@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Otchłań — samodzielny (SI/NI)
 // @namespace    gogatki.local.auto-otchlan.standalone
-// @version      1.1.4
+// @version      1.1.5
 // @description  Auto Otchłań wyodrębnione z Gargonem: kolejka, akceptacja, zestawy pod profesje, Auto F i odbiór skrzynek.
 // @author       Gogatki; oryginalny moduł: Gargonem
 // @match        https://*.margonem.pl/*
@@ -394,8 +394,9 @@ class AbyssCharacterQueue {
                     run.message='Brak potwierdzonego postępu nagród. Nie rozpoczynam kolejnej walki.';this.save(run);return;
                 }
                 run.phase='work';run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);
-                this.adapter.activate({collectOnly:this.adapter.completed(ctx)||allAbyssStagesDone(this.adapter.summary())});return;
+                this.adapter.activate({collectOnly:!!this.adapter.completed(ctx)});return;
             }
+            this.adapter.activate({collectOnly:!!this.adapter.completed(ctx)});
             if((allAbyssStagesDone(this.adapter.summary())||this.adapter.completed(ctx))&&this.adapter.endedBattle()){this.adapter.closeEndedBattle();return}
             if(!this.adapter.completed(ctx))return;
             if(this.adapter.searching()){this.adapter.withdraw();return}
@@ -446,7 +447,12 @@ class AbyssCharacterQueue {
         closeEndedBattle(){const fn=w.Engine?.battle?.close||w.battle_close||w.closeBattle;if(typeof fn!=='function'){status('Zamknij zakończoną walkę, aby kontynuować kolejkę.');return}fn.call(w.Engine?.battle||w);state.battle={active:false,ended:false,auto:false};controller.changed()},
         conflicting:()=>read('gogatki:gift:queue:v1:'+suffix+':'+account+':run',null)?.running===true,
         preferences:()=>({autoCollect:config.autoCollect}),
-        activate({collectOnly=false}={}){config.enabled=!collectOnly;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
+        activate({collectOnly=false}={}){
+            const enabled=!collectOnly,collectChanged=!config.autoCollect;
+            if(config.enabled===enabled&&!collectChanged)return;
+            config.enabled=enabled;config.autoCollect=true;controller.changed();
+            if(collectChanged)controller.collectChanged();if(!enabled)controller.disable();save();
+        },
         hold(){config.enabled=false;controller.disable();save()},
         withdraw(){config.enabled=false;controller.disable();save()},
         finish(previous){config.enabled=false;config.autoCollect=previous?.autoCollect===true;controller.disable();save()},bind,unbind,notify:text=>{renderKey='';status(text)},
@@ -519,7 +525,7 @@ class AbyssCharacterQueue {
         buildSource.sync();buildSignature='';render();
     }
     function say(text){if(root)root.querySelector('[role=status]').textContent=text;else w.console?.debug('[Auto Otchłań]',text)}
-    function pause(text){config.enabled=false;controller?.disable();save();say(text);render()}
+    function pause(text){if(characterQueue?.active())characterQueue.stop(text);config.enabled=false;controller?.disable();save();say(text);render()}
     function item(id){try{return w.Engine?Object.values(w.Engine.items?.test?.()?.items || {}).find(i=>String(i.id)===String(id)):w.g?.item?.[id]}catch{return null}}
     function snapshot(packet){
         if(!packet||typeof packet!=='object')return null;

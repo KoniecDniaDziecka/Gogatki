@@ -36,7 +36,12 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
         closeEndedBattle(){const fn=w.Engine?.battle?.close||w.battle_close||w.closeBattle;if(typeof fn!=='function'){status('Zamknij zakończoną walkę, aby kontynuować kolejkę.');return}fn.call(w.Engine?.battle||w);state.battle={active:false,ended:false,auto:false};controller.changed()},
         conflicting:()=>read('gogatki:gift:queue:v1:'+suffix+':'+account+':run',null)?.running===true,
         preferences:()=>({autoCollect:config.autoCollect}),
-        activate({collectOnly=false}={}){config.enabled=!collectOnly;config.autoCollect=true;controller.changed();controller.collectChanged();save()},
+        activate({collectOnly=false}={}){
+            const enabled=!collectOnly,collectChanged=!config.autoCollect;
+            if(config.enabled===enabled&&!collectChanged)return;
+            config.enabled=enabled;config.autoCollect=true;controller.changed();
+            if(collectChanged)controller.collectChanged();if(!enabled)controller.disable();save();
+        },
         hold(){config.enabled=false;controller.disable();save()},
         withdraw(){config.enabled=false;controller.disable();save()},
         finish(previous){config.enabled=false;config.autoCollect=previous?.autoCollect===true;controller.disable();save()},bind,unbind,notify:text=>{renderKey='';status(text)},

@@ -79,8 +79,9 @@ class AbyssCharacterQueue {
                     run.message='Brak potwierdzonego postępu nagród. Nie rozpoczynam kolejnej walki.';this.save(run);return;
                 }
                 run.phase='work';run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);
-                this.adapter.activate({collectOnly:this.adapter.completed(ctx)||allAbyssStagesDone(this.adapter.summary())});return;
+                this.adapter.activate({collectOnly:!!this.adapter.completed(ctx)});return;
             }
+            this.adapter.activate({collectOnly:!!this.adapter.completed(ctx)});
             if((allAbyssStagesDone(this.adapter.summary())||this.adapter.completed(ctx))&&this.adapter.endedBattle()){this.adapter.closeEndedBattle();return}
             if(!this.adapter.completed(ctx))return;
             if(this.adapter.searching()){this.adapter.withdraw();return}

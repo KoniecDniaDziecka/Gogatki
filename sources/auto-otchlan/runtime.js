@@ -41,7 +41,7 @@ function startAutoAbyss(options) {
         buildSource.sync();buildSignature='';render();
     }
     function say(text){if(root)root.querySelector('[role=status]').textContent=text;else w.console?.debug('[Auto Otchłań]',text)}
-    function pause(text){config.enabled=false;controller?.disable();save();say(text);render()}
+    function pause(text){if(characterQueue?.active())characterQueue.stop(text);config.enabled=false;controller?.disable();save();say(text);render()}
     function item(id){try{return w.Engine?Object.values(w.Engine.items?.test?.()?.items || {}).find(i=>String(i.id)===String(id)):w.g?.item?.[id]}catch{return null}}
     function snapshot(packet){
         if(!packet||typeof packet!=='object')return null;
