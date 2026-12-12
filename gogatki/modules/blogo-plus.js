@@ -1,4 +1,4 @@
-// Błogo+ 1.0.2 — Buff Yourself (Maddonz, Barlag).
+// Błogo+ 1.0.3 — Buff Yourself (Maddonz, Barlag).
 GogatkiRuntime.register({
   id: 'blogo-plus',
   name: 'Błogo+',
@@ -19,7 +19,7 @@ function createAddon(config, feature) {
   if (saved == null) {
     try { saved = JSON.parse(window.localStorage.getItem('maddonz-extracted:buff-yourself:v1')) || {}; } catch { saved = {}; }
   }
-  const defaults = {active:true, collapsed:false, right:18, top:160, ...config.defaults};
+  const defaults = {active:true, collapsed:false, right:18, top:160, reminderLeft:-1, reminderTop:-1, ...config.defaults};
   const state = {...defaults};
   for (const name of Object.keys(defaults)) {
     if (typeof saved?.[name] === typeof defaults[name] &&
@@ -102,12 +102,12 @@ function createAddon(config, feature) {
       // Osobne okienko jak w Gift; nie zmienia widoczności ani pozycji panelu.
       const notice = document.createElement('div');
       notice.id = 'gogatki-blogo-renewal';
-      notice.style.cssText = 'all:initial;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:240px;max-width:calc(100vw - 24px);z-index:2147483600;display:block';
+      notice.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:240px;max-width:calc(100vw - 24px);z-index:2147483600;display:block';
       const popup = notice.attachShadow({mode:'open'});
       popup.innerHTML = `<style>
         :host{color-scheme:dark}*{box-sizing:border-box;text-shadow:none;-webkit-text-stroke:0}
         section{width:100%;max-height:calc(100vh - 24px);overflow:auto;background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;font:12px/1.4 Arial,sans-serif;box-shadow:0 4px 16px #0006}
-        header{display:flex;align-items:center;height:30px;background:#252b31;color:#12c9bd}
+        header{display:flex;align-items:center;height:30px;background:#252b31;color:#12c9bd;cursor:move;touch-action:none;user-select:none}
         h2{flex:1;margin:0;padding-left:28px;text-align:center;font:600 12px Arial,sans-serif}
         button{min-height:28px;padding:5px 10px;border:1px solid #6d879a;border-radius:3px;background:#38566c;color:#c7d0d9;font:12px Arial,sans-serif;cursor:pointer}
         button:hover{border-color:#12c9bd}button:focus-visible{outline:2px solid #12c9bd;outline-offset:-2px}
@@ -118,10 +118,44 @@ function createAddon(config, feature) {
         <header><h2 id="blogo-renewal-title">${escape(config.name)}</h2><button type="button" class="close" aria-label="Zamknij przypomnienie" title="Pomiń odnowienie"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
         <main><p id="blogo-renewal-text" aria-live="polite"></p><div class="choices"></div></main>
       </section>`;
-      let settled = false;
+      let settled = false, drag = null;
+      const header = popup.querySelector('header');
+      function placeQuestion() {
+        const box = notice.getBoundingClientRect();
+        const positioned = state.reminderLeft >= 0 && state.reminderTop >= 0;
+        const left = Math.max(0,Math.min(positioned ? state.reminderLeft : (window.innerWidth-box.width)/2,window.innerWidth-box.width));
+        const top = Math.max(0,Math.min(positioned ? state.reminderTop : (window.innerHeight-box.height)/2,window.innerHeight-box.height));
+        notice.style.left = left+'px';notice.style.top = top+'px';
+        if (!positioned) return false;
+        const changed = left !== state.reminderLeft || top !== state.reminderTop;
+        state.reminderLeft = left;state.reminderTop = top;return changed;
+      }
+      const resizeQuestion = () => {if (placeQuestion()) save();};
+      function endDrag(event) {
+        if (!drag || drag.id !== event.pointerId) return;
+        const moved = drag.moved;drag = null;
+        if (header.hasPointerCapture(event.pointerId)) header.releasePointerCapture(event.pointerId);
+        if (moved && !settled) save();
+      }
+      header.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag || event.target.closest('button')) return;
+        const box = notice.getBoundingClientRect();
+        drag = {id:event.pointerId,x:event.clientX,y:event.clientY,left:box.left,top:box.top,moved:false};
+        header.setPointerCapture(event.pointerId);event.preventDefault();event.stopPropagation();
+      });
+      header.addEventListener('pointermove', event => {
+        if (!drag || drag.id !== event.pointerId) return;
+        const dx = event.clientX-drag.x, dy = event.clientY-drag.y;
+        if (!drag.moved && Math.hypot(dx,dy) < 4) return;
+        drag.moved = true;state.reminderLeft = Math.max(0,drag.left+dx);state.reminderTop = Math.max(0,drag.top+dy);
+        placeQuestion();event.preventDefault();event.stopPropagation();
+      });
+      for (const name of ['pointerup','pointercancel','lostpointercapture']) header.addEventListener(name,endDrag);
       const finish = value => {
         if (settled) return;
-        settled = true; notice.remove(); cancelQuestion = null; resolve(value);
+        settled = true;window.removeEventListener('resize',resizeQuestion);
+        if (drag) {const {id,moved} = drag;drag = null;if (header.hasPointerCapture(id)) header.releasePointerCapture(id);if(moved)save();}
+        notice.remove(); cancelQuestion = null; resolve(value);
       };
       cancelQuestion = () => finish(null);
       popup.querySelector('p').textContent = text;
@@ -134,7 +168,8 @@ function createAddon(config, feature) {
         button.addEventListener('click', () => finish(state.active && !stopped ? value : null), {once:true});
         popup.querySelector('.choices').append(button);
       }
-      document.body.append(notice);
+      document.body.append(notice);if (placeQuestion()) save();
+      window.addEventListener('resize',resizeQuestion);
     });
   }
   function shortcut(event, value) {

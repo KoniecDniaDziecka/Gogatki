@@ -3,7 +3,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 source = root / 'sources/blogo-plus'
-module = '''// Błogo+ 1.0.2 — Buff Yourself (Maddonz, Barlag).
+module = '''// Błogo+ 1.0.3 — Buff Yourself (Maddonz, Barlag).
 GogatkiRuntime.register({
   id: 'blogo-plus',
   name: 'Błogo+',
@@ -13,4 +13,5 @@ GogatkiRuntime.register({
     const window = unsafeWindow;
     const document = window.document;
 ''' + (source / 'runtime.js').read_text() + '\n' + (source / 'buff-yourself.js').read_text() + '\ncreateAddon(config, run);\n  }\n});\n'
+(root / 'gogatki/modules').mkdir(parents=True,exist_ok=True)
 (root / 'gogatki/modules/blogo-plus.js').write_text(module)
