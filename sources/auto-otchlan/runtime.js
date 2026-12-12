@@ -21,7 +21,7 @@ function startAutoAbyss(options) {
     const saved=read(SETTINGS,{});
     const config={...defaults,...saved};
     config.enabled=config.enabled===true;config.autoF=config.autoF===true;config.autoCollect=config.autoCollect===true;config.collapsed=config.collapsed===true;
-    const state=createState(),restorers=[],pendingRequests=new Set();
+    const state=createState(),restorers=[],pendingRequests=new Set(),mainReads=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
     let characterQueue=null,sizeObserver=null;
     let profile=null,mappings={},buildSignature='',collecting=false,checkingRewards=false,loadTimer=null,loop=null;
@@ -47,11 +47,12 @@ function startAutoAbyss(options) {
         if(!packet||typeof packet!=='object')return null;
         try{return JSON.parse(JSON.stringify({builds:packet.builds,f:packet.f,matchmaking_state:packet.matchmaking_state,
             matchmaking_confirmation:packet.matchmaking_confirmation,matchmaking_preparation:packet.matchmaking_preparation,
-            match_summary:packet.match_summary,match_main:packet.match_main,match_profile:packet.match_profile,msg:packet.msg}))}catch{return null}
+            match_summary:packet.match_summary,match_main:packet.match_main,match_profile:packet.match_profile,msg:packet.msg,e:packet.e,error:packet.error}))}catch{return null}
     }
     function receive(packet){
         if(stopped||!packet)return;
         updateProfile();consume(state,packet,profile,hero()?.id);buildSource.observe(packet.builds);
+        if([...mainReads].some(scope=>scope.profile===profile&&scope.engine===w.Engine&&scope.owner===(w.Engine?.communication||w)))confirmAbyssMainState(state,packet);
         if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od '))) pause('Dzienny limit otchłani został osiągnięty.');
         render();
     }
@@ -73,7 +74,8 @@ function startAutoAbyss(options) {
         return new Promise((resolve,reject)=>{
             if(stopped||!profile){reject(Error('Postać nie jest gotowa.'));return}
             const requestedProfile=profile,requestedEngine=w.Engine,requestedOwner=w.Engine?.communication||w;let finished=false;
-            const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);error?reject(error):resolve(response)};
+            const mainScope=command==='match&a=main'?{profile:requestedProfile,engine:requestedEngine,owner:requestedOwner}:null;if(mainScope)mainReads.add(mainScope);
+            const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);mainReads.delete(mainScope);error?reject(error):resolve(response)};
             const cancel=()=>finish(Error('Zatrzymano dodatek.'));
             const timer=w.setTimeout(()=>finish(Error('Brak odpowiedzi serwera.')),10000);pendingRequests.add(cancel);
             try{w._g(command,response=>{

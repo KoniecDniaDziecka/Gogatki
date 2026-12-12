@@ -1,4 +1,4 @@
-// Otchłań+ 1.1.5 — moduł Gogatków na podstawie Gargonem.
+// Otchłań+ 1.1.6 — moduł Gogatków na podstawie Gargonem.
 GogatkiRuntime.register({id:'otchlan-plus',name:'Otchłań+',description:'Kolejka, akceptacja walk i zestawy w otchłani.',start() {
 function startAutoAbyss(options) {
     'use strict';
@@ -64,6 +64,13 @@ function abyssProfileRewardsCollected(stages) {
         ['rewards_last','rewards_cur','rewards_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isInteger(Number(stage[key]))) &&
         Number(stage.rewards_max)>0 && Number(stage.rewards_cur)>=Number(stage.rewards_max) && Number(stage.rewards_last)>=Number(stage.rewards_max));
 }
+function abyssPendingRewards(state) {
+    const stages=state.dailyStages;
+    if(!Array.isArray(stages)||stages.length!==4||!stages.every(stage=>
+        ['rewards_last','rewards_cur'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isInteger(Number(stage[key])) && Number(stage[key])>=0) &&
+        Number(stage.rewards_cur)>=Number(stage.rewards_last)))return null;
+    return stages.some(stage=>Number(stage.rewards_cur)>Number(stage.rewards_last));
+}
 function createState() {
     return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,dailyStages:null,progressAt:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
 }
@@ -110,6 +117,12 @@ function consume(state, packet, profile, heroId) {
     const after=JSON.stringify([state.phase,state.preparation?.opponent_prof,state.preparation?.opponent_id,state.confirmation?.opponent_id,state.confirmation?.accept]);
     if (before!==after) state.revision++;
 }
+function confirmAbyssMainState(state,response) {
+    // Gargonem starts at State.None; an idle main response can omit matchmaking_state.
+    // Only an explicit, successful main request may resolve our initially unknown state.
+    if(state.phase!==null || !response?.match_main || typeof response.match_main!=='object' || Array.isArray(response.match_main) || response.e==='error' || response.error)return;
+    state.phase=PHASE.NONE;state.revision++;
+}
 function createController(state, api) {
     let busy=false,stopped=false,withdraw=false,syncedProfile=null,collected=null;
     const cooldown=new Map();
@@ -128,16 +141,16 @@ function createController(state, api) {
     const rewardKey=()=>state.profile+':'+state.rewardSerial;
     const canCollect=()=>[PHASE.NONE,PHASE.SEARCHING].includes(state.phase) && !state.battle.active && (api.canCollect?.() ?? true);
     async function autoCollect(token) {
-        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled,previousSummary=state.summary?{...state.summary}:null;
+        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled,previousSummary=state.summary?{...state.summary}:null,pendingRewards=abyssPendingRewards(state);
         let attempted=false;
         try {
             if(await action('match&a=collect','Odbieranie nagród z otchłani…',token,enabled,()=>{
-                if(!settings().autoCollect||!canCollect())return false;
+                if(!settings().autoCollect||!canCollect()||abyssPendingRewards(state)===false)return false;
                 attempted=true;return true;
             })) {
                 collected=state.battleSerial===battle?rewardKey():key;
                 api.onRewardsCollected?.({profile:token.profile,summary:state.summary,previousSummary});
-                api.status('Nagrody z otchłani odebrane.');
+                api.status(pendingRewards===true?'Nagrody z otchłani odebrane.':'Sprawdzono odbiór nagród z otchłani.');
             }
         } catch(error) {
             if(attempted && state.profile===token.profile)collected=key;
@@ -152,7 +165,7 @@ function createController(state, api) {
             if (!settings().enabled && withdraw && state.phase===PHASE.SEARCHING) {
                 await action('match&a=signout','Wypisywanie z kolejki…',token,false); return;
             }
-            if(settings().autoCollect && canCollect() && collected!==rewardKey()) {
+            if(settings().autoCollect && canCollect() && abyssPendingRewards(state)!==false && collected!==rewardKey()) {
                 await autoCollect(token); return;
             }
             if (state.phase===null && (settings().enabled || settings().autoCollect)) {
@@ -478,7 +491,7 @@ class AbyssCharacterQueue {
     const saved=read(SETTINGS,{});
     const config={...defaults,...saved};
     config.enabled=config.enabled===true;config.autoF=config.autoF===true;config.autoCollect=config.autoCollect===true;config.collapsed=config.collapsed===true;
-    const state=createState(),restorers=[],pendingRequests=new Set();
+    const state=createState(),restorers=[],pendingRequests=new Set(),mainReads=new Set();
     let stopped=false,host=null,root=null,controller=null,hookOwner=null,hookWrapper=null,hookKey='',parserDepth=0,parserFailed=false,packets=[];
     let characterQueue=null,sizeObserver=null;
     let profile=null,mappings={},buildSignature='',collecting=false,checkingRewards=false,loadTimer=null,loop=null;
@@ -504,11 +517,12 @@ class AbyssCharacterQueue {
         if(!packet||typeof packet!=='object')return null;
         try{return JSON.parse(JSON.stringify({builds:packet.builds,f:packet.f,matchmaking_state:packet.matchmaking_state,
             matchmaking_confirmation:packet.matchmaking_confirmation,matchmaking_preparation:packet.matchmaking_preparation,
-            match_summary:packet.match_summary,match_main:packet.match_main,match_profile:packet.match_profile,msg:packet.msg}))}catch{return null}
+            match_summary:packet.match_summary,match_main:packet.match_main,match_profile:packet.match_profile,msg:packet.msg,e:packet.e,error:packet.error}))}catch{return null}
     }
     function receive(packet){
         if(stopped||!packet)return;
         updateProfile();consume(state,packet,profile,hero()?.id);buildSource.observe(packet.builds);
+        if([...mainReads].some(scope=>scope.profile===profile&&scope.engine===w.Engine&&scope.owner===(w.Engine?.communication||w)))confirmAbyssMainState(state,packet);
         if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od '))) pause('Dzienny limit otchłani został osiągnięty.');
         render();
     }
@@ -530,7 +544,8 @@ class AbyssCharacterQueue {
         return new Promise((resolve,reject)=>{
             if(stopped||!profile){reject(Error('Postać nie jest gotowa.'));return}
             const requestedProfile=profile,requestedEngine=w.Engine,requestedOwner=w.Engine?.communication||w;let finished=false;
-            const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);error?reject(error):resolve(response)};
+            const mainScope=command==='match&a=main'?{profile:requestedProfile,engine:requestedEngine,owner:requestedOwner}:null;if(mainScope)mainReads.add(mainScope);
+            const finish=(error,response)=>{if(finished)return;finished=true;w.clearTimeout(timer);pendingRequests.delete(cancel);mainReads.delete(mainScope);error?reject(error):resolve(response)};
             const cancel=()=>finish(Error('Zatrzymano dodatek.'));
             const timer=w.setTimeout(()=>finish(Error('Brak odpowiedzi serwera.')),10000);pendingRequests.add(cancel);
             try{w._g(command,response=>{

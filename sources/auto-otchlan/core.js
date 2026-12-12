@@ -50,6 +50,13 @@ function abyssProfileRewardsCollected(stages) {
         ['rewards_last','rewards_cur','rewards_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isInteger(Number(stage[key]))) &&
         Number(stage.rewards_max)>0 && Number(stage.rewards_cur)>=Number(stage.rewards_max) && Number(stage.rewards_last)>=Number(stage.rewards_max));
 }
+function abyssPendingRewards(state) {
+    const stages=state.dailyStages;
+    if(!Array.isArray(stages)||stages.length!==4||!stages.every(stage=>
+        ['rewards_last','rewards_cur'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isInteger(Number(stage[key])) && Number(stage[key])>=0) &&
+        Number(stage.rewards_cur)>=Number(stage.rewards_last)))return null;
+    return stages.some(stage=>Number(stage.rewards_cur)>Number(stage.rewards_last));
+}
 function createState() {
     return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,dailyStages:null,progressAt:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
 }
@@ -96,6 +103,12 @@ function consume(state, packet, profile, heroId) {
     const after=JSON.stringify([state.phase,state.preparation?.opponent_prof,state.preparation?.opponent_id,state.confirmation?.opponent_id,state.confirmation?.accept]);
     if (before!==after) state.revision++;
 }
+function confirmAbyssMainState(state,response) {
+    // Gargonem starts at State.None; an idle main response can omit matchmaking_state.
+    // Only an explicit, successful main request may resolve our initially unknown state.
+    if(state.phase!==null || !response?.match_main || typeof response.match_main!=='object' || Array.isArray(response.match_main) || response.e==='error' || response.error)return;
+    state.phase=PHASE.NONE;state.revision++;
+}
 function createController(state, api) {
     let busy=false,stopped=false,withdraw=false,syncedProfile=null,collected=null;
     const cooldown=new Map();
@@ -114,16 +127,16 @@ function createController(state, api) {
     const rewardKey=()=>state.profile+':'+state.rewardSerial;
     const canCollect=()=>[PHASE.NONE,PHASE.SEARCHING].includes(state.phase) && !state.battle.active && (api.canCollect?.() ?? true);
     async function autoCollect(token) {
-        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled,previousSummary=state.summary?{...state.summary}:null;
+        const key=rewardKey(),battle=state.battleSerial,enabled=settings().enabled,previousSummary=state.summary?{...state.summary}:null,pendingRewards=abyssPendingRewards(state);
         let attempted=false;
         try {
             if(await action('match&a=collect','Odbieranie nagród z otchłani…',token,enabled,()=>{
-                if(!settings().autoCollect||!canCollect())return false;
+                if(!settings().autoCollect||!canCollect()||abyssPendingRewards(state)===false)return false;
                 attempted=true;return true;
             })) {
                 collected=state.battleSerial===battle?rewardKey():key;
                 api.onRewardsCollected?.({profile:token.profile,summary:state.summary,previousSummary});
-                api.status('Nagrody z otchłani odebrane.');
+                api.status(pendingRewards===true?'Nagrody z otchłani odebrane.':'Sprawdzono odbiór nagród z otchłani.');
             }
         } catch(error) {
             if(attempted && state.profile===token.profile)collected=key;
@@ -138,7 +151,7 @@ function createController(state, api) {
             if (!settings().enabled && withdraw && state.phase===PHASE.SEARCHING) {
                 await action('match&a=signout','Wypisywanie z kolejki…',token,false); return;
             }
-            if(settings().autoCollect && canCollect() && collected!==rewardKey()) {
+            if(settings().autoCollect && canCollect() && abyssPendingRewards(state)!==false && collected!==rewardKey()) {
                 await autoCollect(token); return;
             }
             if (state.phase===null && (settings().enabled || settings().autoCollect)) {
