@@ -32,11 +32,13 @@ function abyssPendingRewards(state) {
     return stages.some(stage=>Number(stage.rewards_cur)>Number(stage.rewards_last));
 }
 function createState() {
-    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,dailyStages:null,progressAt:null,battleSerial:0,rewardSerial:0,rewardSignature:null};
+    return {profile:null,phase:null,revision:0,confirmation:null,preparation:null,builds:{},current:null,battle:{active:false,ended:false,auto:false},summary:null,dailyStages:null,progressAt:null,abyssBattle:false,rewardCheckPending:false,dailyLimit:false,battleSerial:0,rewardSerial:0,rewardSignature:null};
 }
 function consume(state, packet, profile, heroId) {
     if (!packet || typeof packet !== 'object' || !profile) return;
     if (state.profile !== profile) { const revision=state.revision+1; Object.assign(state,createState(),{profile,revision}); }
+    const previousPhase=state.phase;
+    if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od ')))state.dailyLimit=true;
     const before = JSON.stringify([state.phase,state.preparation?.opponent_prof,state.preparation?.opponent_id,state.confirmation?.opponent_id,state.confirmation?.accept]);
     if (packet.builds) {
         const data = packet.builds;
@@ -55,15 +57,16 @@ function consume(state, packet, profile, heroId) {
     if (packet.matchmaking_preparation && [PHASE.PREPARATION,PHASE.ACCEPTED].includes(state.phase)) state.preparation={...packet.matchmaking_preparation};
     if (packet.f) {
         const f=packet.f;
-        if (f.init != null) {
+        if (f.init && f.init!=='0') {
             if (!state.battle.active || state.battle.ended) state.battleSerial++;
-            state.battle={active:true,ended:false,auto:false};
+            state.battle={active:true,ended:false,auto:false};state.rewardCheckPending=false;
+            state.abyssBattle=state.phase===PHASE.BATTLING || [PHASE.PREPARATION,PHASE.ACCEPTED,PHASE.BATTLING].includes(previousPhase);
         }
         const self=f.w?.[String(heroId)] ?? Object.values(f.w || {}).find(w=>String(w.id)===String(heroId));
         if (self?.fast != null) state.battle.auto=Number(self.fast)===1;
         if (Number(f.auto)===1) state.battle.auto=true;
-        if (Number(f.endBattle)===1) state.battle.ended=true;
-        if (Number(f.close)===1) state.battle={active:false,ended:false,auto:false};
+        if (f.endBattle && f.endBattle!=='0') state.battle.ended=true;
+        if (f.close && f.close!=='0'){if(state.abyssBattle){state.rewardCheckPending=true;state.dailyStages=null;}state.battle={active:false,ended:false,auto:false};state.abyssBattle=false;}
     }
     const stages=abyssProfileStages(packet.match_profile?.daily_stages);
     let daily=packet.match_summary?.daily_stage || packet.match_main?.daily_stage || packet.match_profile?.daily_stage;
@@ -163,3 +166,4 @@ function createController(state, api) {
     }
     return {tick,disable(){withdraw=true;state.revision++;void tick();},changed(){syncedProfile=null;state.revision++;},collectChanged(){collected=null;syncedProfile=null;state.revision++;},rewardsCollected(previousSummary){collected=rewardKey();api.onRewardsCollected?.({profile:state.profile,summary:state.summary,previousSummary});},destroy(){stopped=true;state.revision++;},isBusy:()=>busy};
 }
+

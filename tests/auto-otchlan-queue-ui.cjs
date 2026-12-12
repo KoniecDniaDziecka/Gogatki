@@ -23,12 +23,13 @@ function setup({ni,chars}){
   changeFixture(d=>d.commands.push(id+':'+q));let packet={};
   if(q==='match&a=main')packet={matchmaking_state:window.nativeMatchPhase||0,match_main:{status:1,matches_cur:108,matches_min:0,season:20,warnings_max:9,warnings_cur:0}};
   else if(q==='match&a=profile')packet={match_profile:window.missingProgress?{}:{daily_stages:profileStages()}};
+  else if(q==='fight&a=exit')packet={matchmaking_state:0,f:{close:1}};
   else if(q==='match&a=signin')packet={matchmaking_state:window.nativeMatchPhase=1};
   else if(q==='match&a=signout')packet={matchmaking_state:window.nativeMatchPhase=0};
   else if(q==='match&a=collect'){if(window.rejectRewards)packet={e:'ok',alert:'Brak miejsca w torbie.'};else{changeFixture(d=>d.collected.push(id));write('claimed_'+id,true);packet={match_summary:{daily_stage:currentStage()}};}}
   else if(q==='logoff&a=start'){signingOut=true;setTimeout(()=>{const targetId=Number(cookie('mchar_id'));changeFixture(d=>{if(d.switches.at(-1)!==targetId)d.switches.push(targetId)})},50);return}
   else throw Error('Unexpected game command '+q);
-  setTimeout(()=>{emit(packet);cb?.(packet)},25);
+  setTimeout(()=>{if(q==='fight&a=exit'){locked=false;window.nativeMatchPhase=0;}emit(packet);cb?.(packet)},25);
  };
  window.finishAbyss=()=>{locked=true;emit({matchmaking_state:5,f:{init:1}});write('stage_'+id,{id:3,points_cur:20,points_max:20});emit({matchmaking_state:0,f:{endBattle:1},match_summary:{daily_stage:currentStage()}})};
 }
@@ -42,3 +43,4 @@ function setup({ni,chars}){
  await p.evaluate(()=>finishAbyss());await p.waitForFunction(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null)?.running===false,{},{timeout:20000});const run=await p.evaluate(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null));assert.deepEqual(run.completed,['alpha:1','beta:2','alpha:3']);assert.deepEqual(await p.evaluate(()=>fixture().switches),[2,3]);assert.equal(await p.evaluate(()=>GM_getValue('gogatki:auto-otchlan:settings:v1',{}).enabled),false);assert.equal(await p.evaluate(()=>String(window.name).includes('__gogatki_abyss_queue__')),false);assert.deepEqual(errors,[]);
  await context.close();console.log((ni?'NI':'SI')+': PASS '+(standalone?'standalone':'module')+' character fetch, custom order, no early switching, final-stage collection, native close, cross-world navigation, reload resume, saved completion and stop.');}
 }finally{await browser.close()}})().catch(error=>{console.error(error);process.exitCode=1});
+

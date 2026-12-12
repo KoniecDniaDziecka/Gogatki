@@ -8,6 +8,7 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
     const marker='\n__gogatki_abyss_queue__=',existing=/\n__gogatki_abyss_queue__=([a-zA-Z0-9-]+)(?=\n|$)/.exec(String(w.name)),tabId=existing?.[1]||uuid(),pageId=uuid();
     const bind=()=>{if(!String(w.name).includes(marker+tabId))w.name=String(w.name)+marker+tabId},unbind=()=>{w.name=String(w.name).replace(marker+tabId,'')};
     const context=()=>({id:Number(w.Engine?.hero?.d?.id||w.hero?.id),world:w.location.hostname.split('.')[0],account:cookie('user_id')});
+    let closeKey='',closeAt=0,closeAttempts=0;
     let chars=store.get('chars',[]),settings=store.get('settings',{order:[],selected:[]}),loading=false,aborted=false,abort=null,renderKey='';
     if(!Array.isArray(chars))chars=[];if(!settings||!Array.isArray(settings.order)||!Array.isArray(settings.selected))settings={order:[],selected:[]};
     try{const native=gameCharacters(w.localStorage,account);if(!chars.length&&native.length)chars=native}catch{}
@@ -22,22 +23,39 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
         }
         const proof=store.get('complete',{})[abyssCharKey(ctx)];return proof?.date===abyssDay()&&allAbyssStagesDone(proof.summary);
     };
+    async function inspectStatus(){
+        inspecting(true);
+        try{
+            await request('match&a=main');if(aborted)return;await request('match&a=profile');
+            if(state.rewardCheckPending&&!state.dailyStages)throw Error('Gra nie potwierdziła postępu nagród po zamknięciu walki.');
+            state.rewardCheckPending=false;
+        }
+        finally{inspecting(false)}
+    }
     const lock=()=>w.Engine?.lock||w.g?.lock;
     const queue=new AbyssCharacterQueue({store,tabId,pageId,adapter:{context,ready,
         busy:()=>controller.isBusy(),statusKnown,navigationKnown:()=>state.phase!==null,
         async inspectNavigation(){inspecting(true);try{await request('match&a=main')}finally{inspecting(false)}},
-        async inspectStatus(){
-            inspecting(true);
-            try{await request('match&a=main');if(aborted)return;await request('match&a=profile');}
-            finally{inspecting(false)}
-        },canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
+        inspectStatus,needsRewardRefresh:()=>state.rewardCheckPending,canSwitch:()=>typeof w._g==='function'&&!!context().id&&!state.battle.active&&!lock()?.check?.('battle')&&w.navigator.onLine!==false,
         safeToLeave:()=>state.phase===PHASE.NONE&&!state.battle.active&&!lock()?.check?.('battle'),searching:()=>state.phase===PHASE.SEARCHING,
-        summary:()=>state.summary,completed,endedBattle:()=>state.battle.active&&state.battle.ended,
-        closeEndedBattle(){const fn=w.Engine?.battle?.close||w.battle_close||w.closeBattle;if(typeof fn!=='function'){status('Zamknij zakończoną walkę, aby kontynuować kolejkę.');return}fn.call(w.Engine?.battle||w);state.battle={active:false,ended:false,auto:false};controller.changed()},
+        summary:()=>state.summary,completed,abyssBattle:()=>state.abyssBattle,combatAllowed:()=>!state.dailyLimit,endedBattle:()=>state.battle.active&&state.battle.ended,
+        async closeEndedBattle(){
+            const key=state.profile+':'+state.battleSerial;
+            if(closeKey!==key){closeKey=key;closeAt=0;closeAttempts=0;}
+            if(Date.now()<closeAt+2000)return;
+            if(closeAttempts>=3){status('Gra nie potwierdziła zamknięcia walki. Zamknij ją ręcznie, aby kontynuować kolejkę.');return;}
+            closeAt=Date.now();closeAttempts++;inspecting(true);
+            try{
+                await request('fight&a=exit');
+                // The native close packet must clear both the UI and the battle lock first.
+                if(aborted||state.battle.active)return;
+                await inspectStatus();
+            }finally{inspecting(false)}
+        },
         conflicting:()=>read('gogatki:gift:queue:v1:'+suffix+':'+account+':run',null)?.running===true,
         preferences:()=>({autoCollect:config.autoCollect}),
         activate({collectOnly=false}={}){
-            const enabled=!collectOnly,collectChanged=!config.autoCollect;
+            const enabled=!collectOnly&&!state.dailyLimit,collectChanged=!config.autoCollect;
             if(config.enabled===enabled&&!collectChanged)return;
             config.enabled=enabled;config.autoCollect=true;controller.changed();
             if(collectChanged)controller.collectChanged();if(!enabled)controller.disable();save();
@@ -87,3 +105,4 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
         destroy(){aborted=true;abort?.abort();queue.destroy()}
     };
 }
+

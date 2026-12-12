@@ -52,7 +52,11 @@ function startAutoAbyss(options) {
         if(stopped||!packet)return;
         updateProfile();consume(state,packet,profile,hero()?.id);buildSource.observe(packet.builds);
         if([...mainReads].some(scope=>scope.profile===profile&&scope.engine===w.Engine&&scope.owner===(w.Engine?.communication||w)))confirmAbyssMainState(state,packet);
-        if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od '))) pause('Dzienny limit otchłani został osiągnięty.');
+        if(Array.isArray(packet.msg)&&packet.msg.some(text=>String(text).includes('Możesz zapisać się od '))){
+            if(characterQueue?.active()){
+                config.enabled=false;controller?.disable();save();say('Limit walk tej postaci. Kończę odbiór nagród przed przelogowaniem.');
+            }else pause('Dzienny limit otchłani został osiągnięty.');
+        }
         render();
     }
     function installHook(force=false){
@@ -164,3 +168,4 @@ function startAutoAbyss(options) {
     loadTimer=w.setInterval(()=>{installHook();if(hookWrapper){w.clearInterval(loadTimer);loadTimer=null}},10);
     loop=w.setInterval(refresh,250);
 }
+

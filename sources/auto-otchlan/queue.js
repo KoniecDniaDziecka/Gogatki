@@ -34,8 +34,8 @@ class AbyssCharacterQueue {
     }
     stop(message='Kolejka zatrzymana.') {const run=this.run();if(run?.running&&run.tabId===this.tabId){this.save({...run,running:false,message});this.adapter.finish(run.previous);this.adapter.unbind?.()}this.release()}
     allowsCombat(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;
-        const target=run.queue[run.index],ctx=this.adapter.context();return run.phase==='work'&&!!target&&abyssCharKey(ctx)===abyssCharKey(target)&&!this.adapter.completed(ctx)&&!allAbyssStagesDone(this.adapter.summary())&&this.adapter.statusKnown?.()!==false;}
-    allowsCollection(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;const target=run.queue[run.index];return run.phase==='work'&&!!target&&abyssCharKey(this.adapter.context())===abyssCharKey(target)&&!this.adapter.completed(this.adapter.context())&&this.adapter.statusKnown?.()!==false;}
+        const target=run.queue[run.index],ctx=this.adapter.context();return run.phase==='work'&&!!target&&abyssCharKey(ctx)===abyssCharKey(target)&&!this.adapter.completed(ctx)&&!allAbyssStagesDone(this.adapter.summary())&&this.adapter.statusKnown?.()!==false&&this.adapter.combatAllowed?.()!==false&&this.adapter.needsRewardRefresh?.()!==true&&!this.adapter.endedBattle();}
+    allowsCollection(){const run=this.run();if(!run?.running)return true;if(run.tabId!==this.tabId)return false;const target=run.queue[run.index];return run.phase==='work'&&!!target&&abyssCharKey(this.adapter.context())===abyssCharKey(target)&&!this.adapter.completed(this.adapter.context())&&this.adapter.statusKnown?.()!==false&&this.adapter.needsRewardRefresh?.()!==true;}
     async tick(){if(this.busy||this.destroyed)return;let run=this.run();if(!run?.running||run.tabId!==this.tabId)return;if(!this.lease())return;
         this.busy=true;
         try{
@@ -72,6 +72,8 @@ class AbyssCharacterQueue {
             if(!ctx.id)return;
             if(abyssCharKey(ctx)!==abyssCharKey(target))throw Error('Zmieniono postać poza kolejką.');
             if(!this.adapter.ready()||this.adapter.busy())return;
+            if(this.adapter.needsRewardRefresh?.()){await this.adapter.inspectStatus();return;}
+            if(this.adapter.endedBattle()&&this.adapter.abyssBattle?.()!==false){await this.adapter.closeEndedBattle();return;}
             if(run.phase==='check'||this.adapter.statusKnown?.()===false){
                 if(run.phase!=='check'){run.phase='check';run.checked=false;this.adapter.hold();this.save(run);}
                 if(!run.checked){run.message='Sprawdzam stan nagród: '+target.nick+'…';this.save(run);await this.adapter.inspectStatus?.();this.guard(run);run.checked=true;this.save(run);}
@@ -82,7 +84,6 @@ class AbyssCharacterQueue {
                 this.adapter.activate({collectOnly:!!this.adapter.completed(ctx)});return;
             }
             this.adapter.activate({collectOnly:!!this.adapter.completed(ctx)});
-            if((allAbyssStagesDone(this.adapter.summary())||this.adapter.completed(ctx))&&this.adapter.endedBattle()){this.adapter.closeEndedBattle();return}
             if(!this.adapter.completed(ctx))return;
             if(this.adapter.searching()){this.adapter.withdraw();return}
             if(!this.adapter.safeToLeave())return;
@@ -93,3 +94,4 @@ class AbyssCharacterQueue {
     }
     destroy(){this.destroyed=true;this.release()}
 }
+

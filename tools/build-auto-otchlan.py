@@ -1,7 +1,7 @@
 """Package the Gargonem Auto Abyss extraction without external runtime dependencies."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-version='1.1.7'
+version='1.1.8'
 core=(root/'sources/auto-otchlan/core.js').read_text()
 runtime=(root/'sources/auto-otchlan/runtime.js').read_text()
 assert runtime.count('// __CORE__')==1
@@ -55,3 +55,4 @@ if catalogue.exists():
            'url':'https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/otchlan-plus.js?v='+version}
     data['modules']=[item for item in data['modules'] if item['id']!='otchlan-plus']+[entry]
     catalogue.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+
