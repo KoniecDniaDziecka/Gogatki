@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const core=fs.readFileSync(path.join(__dirname,'../sources/auto-otchlan/core.js'),'utf8');
-const {PHASE,consume,createState,createController,chooseBuild,suitableProfessions}=new Function(core+';return {PHASE,consume,createState,createController,chooseBuild,suitableProfessions}')();
+const {PHASE,consume,createState,createController,chooseBuild}=new Function(core+';return {PHASE,consume,createState,createController,chooseBuild}')();
 function fixture(){const state=createState(),settings={enabled:false,autoF:false},calls=[],messages=[];let clock=10000,delayHook=null,requestHook=null,mappings={};consume(state,{},'world:1',1);
  const api={settings:()=>settings,mappings:()=>mappings,ready:()=>true,now:()=>clock,heroProf:()=> 'w',item:()=>({loc:'g'}),skillsOpen:()=>false,
  delay:async ms=>{clock+=ms;const hook=delayHook;delayHook=null;if(hook)hook()},status:text=>messages.push(text),pause:text=>{settings.enabled=false;messages.push(text)},request:async q=>{calls.push(q);if(requestHook)await requestHook(q)}};
@@ -22,7 +22,8 @@ function fixture(){const state=createState(),settings={enabled:false,autoF:false
  f=fixture();f.settings.enabled=true;f.settings.autoF=true;f.packet({matchmaking_state:5,f:{init:1}});f.onDelay(()=>f.packet({f:{close:1}}));await f.controller.tick();assert.deepEqual(f.calls,[],'closed battle does not receive Auto F');
  f=fixture();f.settings.enabled=true;f.packet({matchmaking_state:0});f.onRequest(()=>{throw Error('server error')});await f.controller.tick();assert.equal(f.settings.enabled,false,'server rejection pauses rather than spams');
  const builds={1:{id:1,name:'exp',items:[],skillsLearnt:10,skillsTotal:10},2:{id:2,name:'m',items:[],skillsLearnt:10,skillsTotal:10}};
- assert.equal(chooseBuild('m',{},builds,'w',()=>null).build.id,2,'specific matching set beats general exp set');assert.equal(chooseBuild('m',{m:-1},builds,'w',()=>null).build,null,'explicit current set skips switching');assert.deepEqual(suitableProfessions({...builds[2],skillsLearnt:1},'w',()=>null),[]);assert.deepEqual(suitableProfessions({...builds[2],items:[123]},'w',()=>({loc:'d'})),[],'sets containing unavailable inventory items excluded from inference');
- assert.deepEqual(suitableProfessions({...builds[2],name:'wojownik'},'w',()=>null),['w']);
- console.log('PASS: Gargonem states/commands; opt-in; cooldowns; opponent confirmation; ordered build switch/preparation; build acknowledgement timeout; current/inferred/manual set choice; Auto F guards; next match; sign-out; stale action cancellation; server errors; one-time sync.');
+ for(const mappings of [{},{m:''},{m:null},{m:-1}])assert.equal(chooseBuild('m',mappings,builds).build,null,'default and legacy automatic settings retain current equipment despite a matching set name');
+ assert.equal(chooseBuild('m',{m:2},builds).build.id,2,'previous explicit selection is preserved');assert.equal(chooseBuild('m',{m:'0'},{0:{id:0}}).build.id,0,'build zero is an explicit choice');
+ f=fixture();f.settings.enabled=true;f.packet({matchmaking_state:3,matchmaking_preparation:{opponent_prof:'m'},builds:{action:'INIT',currentId:1,list:Object.values(builds)}});await f.controller.tick();assert.deepEqual(f.calls,['match&a=prepared'],'prepare without switching a default current set');
+ console.log('PASS: Gargonem states/commands; opt-in; cooldowns; opponent confirmation; ordered build switch/preparation; build acknowledgement timeout; current/default/manual set choice; Auto F guards; next match; sign-out; stale action cancellation; server errors; one-time sync.');
 })().catch(error=>{console.error(error);process.exitCode=1});

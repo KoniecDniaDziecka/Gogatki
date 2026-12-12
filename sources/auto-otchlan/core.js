@@ -4,37 +4,11 @@
 // Independent adapter; no React, Gargonem runtime, purchases or remote code loading.
 const PHASE = Object.freeze({NONE:0, SEARCHING:1, FOUND:2, PREPARATION:3, ACCEPTED:4, BATTLING:5});
 const PROFESSIONS = Object.freeze({w:'Wojownik',p:'Paladyn',b:'Tancerz ostrzy',m:'Mag',t:'Tropiciel',h:'Łowca'});
-function suitableProfessions(build, heroProf, item) {
-    const name = String(build.name || '').toLowerCase();
-    if (!Array.isArray(build.items) || !Number.isFinite(build.skillsLearnt) || !Number.isFinite(build.skillsTotal) ||
-        build.skillsLearnt < .7 * build.skillsTotal || build.items.some((id,index) => !(item(id)?.loc === 'g' || index === 6 && heroProf === 'w')) ||
-        ['kolos','tytan','ustawk','10'].some(word => name.includes(word))) return [];
-    if (name.includes('exp')) return Object.keys(PROFESSIONS);
-    const abbreviated = name.replace(/pvp|1h|2h|ogień|ogien|blysk|błysk|zimno|fizyk|gr|truta|\s/g,'').trim();
-    if (/^[wpbmth]+$/.test(abbreviated)) return [...new Set(abbreviated)];
-    const aliases = {w:['woj','wojownik'],p:['pal','paladyn'],b:['tanc','tancerz','tańc'],m:['mag'],h:['lowca','łowca'],t:['trop','tropiciel']};
-    const named = Object.keys(aliases).filter(prof => aliases[prof].some(word => name.includes(word)));
-    if (named.length) return named;
-    const has = (...words) => words.some(word => name.includes(word));
-    if (heroProf === 'w') { if (has('1h','gr')) return ['b','h','t']; if (has('2h')) return ['m','p','w']; }
-    if (heroProf === 'p' || heroProf === 't') { if (has('ogien','ogień')) return ['b','h','t']; if (has('blysk','błysk')) return ['p','w']; if (has('zimno')) return ['m']; }
-    if (heroProf === 'b' && has('gr','truta')) return Object.keys(PROFESSIONS);
-    if (heroProf === 'm') { if (has('ogien','ogień')) return ['b','h','t']; if (has('zimno','blysk','błysk')) return ['m','p','w']; }
-    if (heroProf === 'h') { if (has('truta')) return ['m','p','w']; if (has('gr')) return ['p','w','b','h','t']; }
-    return [];
-}
-function chooseBuild(prof, mappings, builds, heroProf, item) {
-    if (Object.hasOwn(mappings,prof) && mappings[prof] !== '') {
-        if (String(mappings[prof]) === '-1') return {build:null};
-        const build = builds[String(mappings[prof])];
-        return build ? {build} : {error:'Wybrany zestaw jest niedostępny. Otwórz zestawy postaci w grze.'};
-    }
-    let best = null, specificity = Infinity;
-    for (const build of Object.values(builds)) {
-        const professions = suitableProfessions(build,heroProf,item);
-        if (professions.includes(prof) && professions.length < specificity) { best = build; specificity = professions.length; }
-    }
-    return {build:best};
+function chooseBuild(prof, mappings, builds) {
+    const selected=mappings[prof];
+    if(selected==null || selected==='' || String(selected)==='-1')return {build:null};
+    const build=builds[String(selected)];
+    return build ? {build} : {error:'Wybrany zestaw jest niedostępny. Otwórz zestawy postaci w grze.'};
 }
 function validAbyssStage(stage) {
     return !!stage && ['id','points_cur','points_max'].every(key=>stage[key]!=null && stage[key]!=='' && Number.isFinite(Number(stage[key]))) &&
@@ -170,7 +144,7 @@ function createController(state, api) {
             } else if (state.phase===PHASE.PREPARATION) {
                 const prof=state.preparation?.opponent_prof;
                 if (!Object.hasOwn(PROFESSIONS,prof)) { api.status('Oczekiwanie na profesję przeciwnika…'); return; }
-                const selection=chooseBuild(prof,api.mappings(),state.builds,api.heroProf(),api.item);
+                const selection=chooseBuild(prof,api.mappings(),state.builds);
                 if (selection.error) { api.pause(selection.error); return; }
                 const build=selection.build;
                 if (build && String(build.id)!==String(state.current)) {

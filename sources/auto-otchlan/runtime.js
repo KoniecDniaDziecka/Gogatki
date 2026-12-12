@@ -42,7 +42,6 @@ function startAutoAbyss(options) {
     }
     function say(text){if(root)root.querySelector('[role=status]').textContent=text;else w.console?.debug('[Auto Otchłań]',text)}
     function pause(text){if(characterQueue?.active())characterQueue.stop(text);config.enabled=false;controller?.disable();save();say(text);render()}
-    function item(id){try{return w.Engine?Object.values(w.Engine.items?.test?.()?.items || {}).find(i=>String(i.id)===String(id)):w.g?.item?.[id]}catch{return null}}
     function snapshot(packet){
         if(!packet||typeof packet!=='object')return null;
         try{return JSON.parse(JSON.stringify({builds:packet.builds,f:packet.f,matchmaking_state:packet.matchmaking_state,
@@ -91,7 +90,7 @@ function startAutoAbyss(options) {
         allowQueueActions:()=>characterQueue?.allowsCombat()!==false,
         onRewardsCollected:proof=>characterQueue?.recordCollection(proof),
         canCollect:()=>characterQueue?.allowsCollection()!==false && !collecting && !(w.Engine?.lock || w.g?.lock)?.check?.('battle'),
-        heroProf:()=>hero()?.prof,item,skillsOpen:()=>w.Engine?!!w.Engine.skills:doc.getElementById('skills')?.style.display==='block',
+        skillsOpen:()=>w.Engine?!!w.Engine.skills:doc.getElementById('skills')?.style.display==='block',
         delay:ms=>new Promise(resolve=>w.setTimeout(resolve,ms)),request,status:say,pause});
     const icon='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="8" ry="10"/><ellipse cx="12" cy="12" rx="4.5" ry="6.5"/><path d="M10 10c3-4 6 3 2 5M3 19l3-3m12-8 3-3"/></svg>';
     function place(){
@@ -116,9 +115,9 @@ function startAutoAbyss(options) {
         const signature=JSON.stringify([profile,mappings,state.builds]);if(signature===buildSignature)return;buildSignature=signature;
         for(const [prof,label]of Object.entries(PROFESSIONS)){
             const select=root.querySelector('[data-prof="'+prof+'"]');select.replaceChildren();
-            select.add(new Option('Automatycznie',''));select.add(new Option('Aktualny zestaw','-1'));
+            select.add(new Option('Aktualny zestaw','-1'));
             for(const build of Object.values(state.builds).sort((a,b)=>a.id-b.id))select.add(new Option(build.name&&!/^\[SET\.\d+\]$/.test(build.name)?build.name:'Zestaw '+build.id,String(build.id)));
-            const selected=String(mappings[prof]??'');if(selected!==''&&selected!=='-1'&&!state.builds[selected])select.add(new Option('Niedostępny zestaw '+selected,selected));select.value=selected;
+            const selected=String(mappings[prof]??'')||'-1';if(selected!=='-1'&&!state.builds[selected])select.add(new Option('Niedostępny zestaw '+selected,selected));select.value=selected;
         }
     }
     function mount(){
@@ -133,7 +132,7 @@ function startAutoAbyss(options) {
             input[type=checkbox]{appearance:none;display:inline-grid;place-content:center;width:14px;height:14px;margin:0;border:1px solid #668298;border-radius:3px;background:#171b20}input:checked:after{content:'';width:8px;height:5px;border-left:2px solid #12c9bd;border-bottom:2px solid #12c9bd;transform:rotate(-45deg) translateY(-1px)}
             .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row span{flex:1}.row select{width:152px;min-width:0}h3{margin:9px 0 5px;color:#12c9bd;font-weight:600}.hint,[data-character]{font-size:11px;color:#b1c0cb}.hint{margin:7px 0}.phase{margin-top:8px;color:#12c9bd}[role=status]{font-size:11px;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:5px;margin-top:8px}.actions button{flex:1;background:#38566c;border-color:#6d879a}.character-list{max-height:210px;overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}.character-row{display:flex;align-items:center;gap:3px;margin:5px 0}.character-row label{display:flex;align-items:center;gap:5px;flex:1;min-width:0}.character-row span{overflow-wrap:anywhere;font-size:11px}.character-row button{display:flex;padding:3px}.character-row input{flex-shrink:0}
             .collapsed{width:28px;height:28px}.collapsed header{height:26px;justify-content:center;padding:0}.collapsed header strong{display:none}.collapsed .control{width:26px;height:26px}
-        </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><label class="switch"><input type="checkbox" data-auto-collect>Automatycznie odbieraj nagrody</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Automatycznie: dobór po nazwie zestawu; bez dopasowania zostaje aktualny.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><details><summary>Postacie i kolejność</summary><div data-character-queue></div></details><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
+        </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><label class="switch"><input type="checkbox" data-auto-collect>Automatycznie odbieraj nagrody</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Domyślnie pozostaje aktualny zestaw.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><details><summary>Postacie i kolejność</summary><div data-character-queue></div></details><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
         root.querySelector('[data-title]').textContent=title;
         root.querySelector('.control').setAttribute('aria-label','Zwiń lub rozwiń '+title);
         for(const [prof,label]of Object.entries(PROFESSIONS)){const row=doc.createElement('label');row.className='row';const text=doc.createElement('span');text.textContent=label;const select=doc.createElement('select');select.dataset.prof=prof;select.setAttribute('aria-label','Zestaw — '+label);select.onchange=()=>{mappings[prof]=select.value;try{GM_setValue(mappingKey(),{...mappings})}catch{say('Nie udało się zapisać zestawu.')}controller.changed()};row.append(text,select);root.querySelector('[data-builds]').append(row)}
