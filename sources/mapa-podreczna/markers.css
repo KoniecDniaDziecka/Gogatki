@@ -63,9 +63,9 @@
   z-index: 250;
   left: 0;
   top: 0;
-  border: 1px solid rgba(255,230,90,.9);
+  border: 1px solid rgba(18,201,189,.9);
   border-radius: 3px;
-  background: rgba(255,230,90,.06);
+  background: rgba(18,201,189,.06);
   box-sizing: border-box;
   pointer-events: none;
   will-change: transform;
