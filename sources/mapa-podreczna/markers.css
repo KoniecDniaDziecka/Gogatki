@@ -70,3 +70,7 @@
   pointer-events: none;
   will-change: transform;
 }
+.pa-mm-view[data-enemy-in-range="true"] {
+  border-color: rgba(255,77,90,.9);
+  background: rgba(255,77,90,.06);
+}

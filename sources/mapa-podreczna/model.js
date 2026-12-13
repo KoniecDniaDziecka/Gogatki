@@ -622,3 +622,12 @@ net.on('cl', (cl) => {
  return {snapshot,heroPosition:heroPos,feed(data){if(!data||typeof data!=='object')return;for(const fn of anyHandlers)fn(data);for(const [key,list]of handlers)if(data[key]!==undefined)for(const fn of list)fn(data[key],data);}};
 
 }
+
+// Radar alerts use all live players, independently of marker filters and search.
+function hasEnemyInRadar(players, hero, visibility) {
+    const valid = value => value != null && value !== '' && Number.isFinite(Number(value));
+    if (!Array.isArray(players) || !valid(hero?.x) || !valid(hero?.y) || !valid(visibility) || Number(visibility) <= 0) return false;
+    const x = Number(hero.x), y = Number(hero.y), range = Number(visibility);
+    return players.some(player => (player?.kind === 'enemy' || player?.kind === 'clanEnemy') &&
+        valid(player.x) && valid(player.y) && Math.abs(Number(player.x)-x) <= range && Math.abs(Number(player.y)-y) <= range);
+}
