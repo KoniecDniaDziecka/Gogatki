@@ -16,6 +16,13 @@ class AbyssCharacterQueue {
         if(old?.pageId===this.pageId&&old.until>this.now()+15000)return true;
         this.store.set('lease',{pageId:this.pageId,until:this.now()+30000});return true;}
     release(){if(this.store.get('lease',null)?.pageId===this.pageId)this.store.set('lease',null)}
+    async inspect(run, kind, callback) {
+        const key=kind+'Inspection', attempt=run[key] || {count:0,at:-Infinity};
+        if(this.now()<attempt.at+5000)return false;
+        if(attempt.count>=3)throw Error('Gra nie potwierdziła '+(kind==='navigation'?'stanu otchłani przed przelogowaniem':'postępu nagród')+'. Otwórz otchłań i uruchom kolejkę ponownie.');
+        run[key]={count:attempt.count+1,at:this.now()};this.save(run);
+        await callback?.call(this.adapter);this.guard(run);return true;
+    }
     guard(run){const latest=this.run(),ctx=this.adapter.context();
         if(this.destroyed||!latest?.running||latest.id!==run.id||latest.tabId!==this.tabId)throw Error('Przerwano kolejkę.');
         if(this.store.get('lease',null)?.pageId!==this.pageId)throw Error('Kolejka jest już w innej karcie.');
@@ -54,13 +61,13 @@ class AbyssCharacterQueue {
             if(!target){this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
             if(run.phase==='switch'){
                 if(abyssCharKey(ctx)===abyssCharKey(target)&&this.adapter.ready()){
-                    run.phase=this.adapter.inspectStatus?'check':'work';run.checked=false;run.attempts=0;run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);
+                    run.phase=this.adapter.inspectStatus?'check':'work';run.checked=false;run.statusInspection=null;run.attempts=0;run.message='Postać '+(run.index+1)+'/'+run.queue.length+': '+target.nick+' ('+target.world+').';this.save(run);
                     if(run.phase==='work')this.adapter.activate();return;
                 }
                 if(ctx.id&&run.from&&abyssCharKey(ctx)!==abyssCharKey(run.from))throw Error('Zmieniono postać poza kolejką.');
                 if(this.adapter.busy())return;
                 if(this.adapter.navigationKnown?.()===false){
-                    if(!run.navigationChecked){run.navigationChecked=true;this.save(run);await (this.adapter.inspectNavigation||this.adapter.inspectStatus)?.call(this.adapter);this.guard(run);}
+                    await this.inspect(run,'navigation',this.adapter.inspectNavigation||this.adapter.inspectStatus);
                     if(this.adapter.navigationKnown?.()===false){run.message='Otwórz otchłań w grze, aby potwierdzić stan przed przelogowaniem.';this.save(run);}return;
                 }
                 if(this.adapter.searching()){this.adapter.withdraw();return;}
@@ -76,7 +83,13 @@ class AbyssCharacterQueue {
             if(this.adapter.endedBattle()&&this.adapter.abyssBattle?.()!==false){await this.adapter.closeEndedBattle();return;}
             if(run.phase==='check'||this.adapter.statusKnown?.()===false){
                 if(run.phase!=='check'){run.phase='check';run.checked=false;this.adapter.hold();this.save(run);}
-                if(!run.checked){run.message='Sprawdzam stan nagród: '+target.nick+'…';this.save(run);await this.adapter.inspectStatus?.();this.guard(run);run.checked=true;this.save(run);}
+                if(!run.checked||this.adapter.statusKnown?.()===false){
+                    if(!await this.inspect(run,'status',async()=>{
+                        run.message='Sprawdzam stan nagród: '+target.nick+'…';this.save(run);
+                        await this.adapter.inspectStatus?.();
+                    }))return;
+                    run.checked=true;this.save(run);
+                }
                 if(this.adapter.statusKnown?.()===false&&!this.adapter.completed(ctx)){
                     run.message='Brak potwierdzonego postępu nagród. Nie rozpoczynam kolejnej walki.';this.save(run);return;
                 }
@@ -89,7 +102,7 @@ class AbyssCharacterQueue {
             if(!this.adapter.safeToLeave())return;
             this.guard(run);if(!run.completed.includes(abyssCharKey(target)))run.completed.push(abyssCharKey(target));run.index++;
             if(run.index>=run.queue.length){this.save(run);this.stop('Kolejka zakończona: '+run.completed.length+'/'+run.queue.length+' postaci.');return}
-            run.phase='switch';run.navigationChecked=false;run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
+            run.phase='switch';run.navigationChecked=false;run.navigationInspection=null;run.from={id:ctx.id,world:ctx.world};run.attempts=0;run.nextAt=0;run.message='Nagrody odebrane. Przechodzę do następnej postaci.';this.save(run);this.adapter.hold();
         }catch(error){const current=this.run();if(!this.destroyed&&current?.running&&current.id===run.id&&this.store.get('lease',null)?.pageId===this.pageId){try{this.adapter.reportError?.(error,run)}catch{}this.stop(error.message)}}finally{this.busy=false}
     }
     destroy(){this.destroyed=true;this.release()}

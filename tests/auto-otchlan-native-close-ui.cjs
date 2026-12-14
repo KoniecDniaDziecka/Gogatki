@@ -102,7 +102,7 @@ function nativeCallbacks(order){
   await p.evaluate(()=>{const original=Engine.battle.close;Engine.battle.close=function(...args){const result=original.apply(this,args);changeFixture(d=>{d.normalized=closeCalls.includes(true);d.unrelatedPreserved=pendingCloseError.includes('auto');d.optionAuto=args[0]?.auto;});return result;};finishFinalAbyss();});
   await p.waitForURL('https://beta.margonem.pl/',{timeout:20000}).catch(async e=>{throw Error(e.message+' Queue: '+JSON.stringify(await p.evaluate(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null))))});await host.waitFor();await p.waitForFunction(()=>fixture().commands.includes('2:match&a=signin'));
   const data=await p.evaluate(()=>fixture());assert.equal(data.normalized,true,'server close supplied native automatic-close options');assert.equal(data.unrelatedPreserved,true,'no option injection before close acknowledgment');assert.equal(data.collected.filter(id=>id===1).length,1);assert.deepEqual(data.switches,[2]);assert.equal(await p.evaluate(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null).running),true);assert.deepEqual(errors,[]);
-  if(!process.env.ABYSS_TEST_BASE){assert.equal(await p.evaluate(()=>__gogatkiAutoAbyss.version),'1.1.9');assert.equal(await host.getAttribute('data-gogatki-version'),'1.1.9');}
+  if(!process.env.ABYSS_TEST_BASE){assert.equal(await p.evaluate(()=>__gogatkiAutoAbyss.version),'2.0.0');assert.equal(await host.getAttribute('data-gogatki-version'),'2.0.0');}
   await context.close();console.log((standalone?'standalone':'module')+' PASS native auto option compatibility with PVP Info wrapper '+order+' Otchłań+');
  }
 }finally{await browser.close()}})().catch(error=>{console.error(error);process.exitCode=1});

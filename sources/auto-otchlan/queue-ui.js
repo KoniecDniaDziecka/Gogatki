@@ -91,8 +91,9 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
             const token=cookie('hs3');if(!token&&!chars.length)throw Error('Otwórz wybór postaci w grze i ponów wczytywanie.');
             if(token){const timer=w.setTimeout(()=>abort.abort(),15000);try{
                 const response=await w.fetch('https://public-api.margonem.'+suffix+'/account/charlist?hs3='+encodeURIComponent(token),{credentials:'include',signal:abort.signal});
+                if(aborted)return;
                 if(cookie('user_id')!==originalAccount)throw Error('Zmieniono konto.');if(!response.ok)throw Error('Nie udało się pobrać postaci (HTTP '+response.status+').');
-                chars=normalizeChars(await response.json());store.set('chars',chars);
+                const data=await response.json();if(aborted)return;chars=normalizeChars(data);store.set('chars',chars);
             }finally{w.clearTimeout(timer)}}
             settings.order=[...new Set([...settings.order,...chars.map(abyssCharKey)])].filter(key=>chars.some(c=>abyssCharKey(c)===key));settings.selected=settings.selected.filter(key=>chars.some(c=>abyssCharKey(c)===key));store.set('settings',settings);status('Lista postaci wczytana. Zaznacz postacie i ustaw kolejność.');
         }catch(error){if(!aborted)status((chars.length?'Zachowano poprzednią listę. ':'')+error.message)}finally{loading=false;abort=null;renderKey='';render()}
@@ -100,7 +101,7 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
     area.querySelector('[data-start-queue]').onclick=()=>{try{if(cookie('user_id')!==account)throw Error('Zmieniono konto. Odśwież grę.');queue.start(ordered().filter(c=>settings.selected.includes(abyssCharKey(c))));render()}catch(error){status(error.message)}};
     area.querySelector('[data-stop-queue]').onclick=()=>{queue.stop();render()};render();
     return {active:()=>queue.active(),allowsCombat:()=>queue.allowsCombat(),allowsCollection:()=>queue.allowsCollection(),stop:message=>queue.stop(message),
-        tick(){void queue.tick();render()},
+        async tick(){await queue.tick();render()},
         recordCollection({profile,summary,previousSummary}){if(allAbyssStagesDone(previousSummary))summary=previousSummary;const ctx=context();if(ctx.account!==account)return;if(profile!==w.location.hostname.toLowerCase()+':'+ctx.id||!allAbyssStagesDone(summary))return;const done=store.get('complete',{});done[abyssCharKey(ctx)]={date:abyssDay(),summary:{...summary}};store.set('complete',done)},
         destroy(){aborted=true;abort?.abort();queue.destroy()}
     };
