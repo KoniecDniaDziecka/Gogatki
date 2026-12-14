@@ -5,24 +5,31 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
   const panel = document.getElementById('gogatek-panel')?.shadowRoot;
   const footer = panel?.querySelector('footer');
   if (!footer || footer.querySelector('[data-cyberpunk-tools]')) return () => {};
-  const tools = document.createElement('div');
-  tools.style.cssText = 'display:inline-block;position:relative;margin-left:4px;';
-  const trigger = document.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'refresh-list';
-  trigger.dataset.cyberpunkTools = 'true';
-  trigger.textContent = 'Narzędzia';
-  trigger.title = 'Diagnostyka motywu i porównanie płynności';
-  trigger.setAttribute('aria-expanded', 'false');
-  trigger.setAttribute('aria-controls', 'gogatki-theme-tools');
-  const menu = document.createElement('div');
-  menu.id = 'gogatki-theme-tools';
-  menu.hidden = true;
-  menu.setAttribute('role', 'group');
-  menu.setAttribute('aria-label', 'Narzędzia motywu');
-  menu.style.cssText = 'position:absolute;left:0;bottom:calc(100% + 4px);width:190px;padding:4px;background:#171b20;border:1px solid #668298;border-radius:4px;box-shadow:0 3px 12px #0008;z-index:2;box-sizing:border-box;';
-  tools.append(trigger, menu);
-  footer.insertBefore(tools, footer.querySelector('.apply'));
+  const shared = window.__gogatkiPerformance?.tools;
+  const tools = shared?.host || document.createElement('div');
+  if (!shared) {
+    tools.style.cssText = 'display:inline-block;position:relative;margin-left:4px;';
+  }
+  const trigger = shared?.trigger || document.createElement('button');
+  if (!shared) {
+    trigger.type = 'button';
+    trigger.className = 'refresh-list';
+    trigger.dataset.cyberpunkTools = 'true';
+    trigger.textContent = 'Narzędzia';
+    trigger.title = 'Diagnostyka motywu i porównanie płynności';
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', 'gogatki-theme-tools');
+  }
+  const menu = shared?.menu || document.createElement('div');
+  if (!shared) {
+    menu.id = 'gogatki-theme-tools';
+    menu.hidden = true;
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', 'Narzędzia motywu');
+    menu.style.cssText = 'position:absolute;left:0;bottom:calc(100% + 4px);width:190px;padding:4px;background:#171b20;border:1px solid #668298;border-radius:4px;box-shadow:0 3px 12px #0008;z-index:2;box-sizing:border-box;';
+    tools.append(trigger, menu);
+    footer.insertBefore(tools, footer.querySelector('.apply'));
+  }
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'refresh-list';
@@ -36,9 +43,10 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
   comparison.dataset.cyberpunkComparison = 'true';
   comparison.textContent = 'Porównaj płynność';
   comparison.title = 'Przez około 22 sekundy walcz lub poruszaj się. Test porówna motyw włączony i wyłączony, a następnie go przywróci. Esc przerywa test.';
-  if (runtime?.setSuspended) menu.append(comparison);
+  if (!shared && runtime?.setSuspended) menu.append(comparison);
   for (const action of [button, comparison]) action.style.cssText = 'display:block;width:100%;margin:0;padding:6px 7px;text-align:left;white-space:normal;';
   function closeTools(restoreFocus = false) {
+    if (shared) { shared.close(restoreFocus); return; }
     const hadFocus = menu.contains(panel.activeElement);
     menu.hidden = true;
     trigger.setAttribute('aria-expanded', 'false');
@@ -56,16 +64,18 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     trigger.setAttribute('aria-expanded', 'true');
     button.focus();
   }
-  trigger.addEventListener('click', () => { if (menu.hidden) openTools(); else closeTools(); });
-  trigger.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown') { event.preventDefault(); openTools(); }
-  });
-  tools.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); event.stopPropagation(); closeTools(true); }
-  });
   const onOutside = event => { if (!event.composedPath().includes(tools)) closeTools(); };
-  document.addEventListener('pointerdown', onOutside, true);
-  tools.addEventListener('focusout', event => { if (!tools.contains(event.relatedTarget)) closeTools(); });
+  if (!shared) {
+    trigger.addEventListener('click', () => { if (menu.hidden) openTools(); else closeTools(); });
+    trigger.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); openTools(); }
+    });
+    tools.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); event.stopPropagation(); closeTools(true); }
+    });
+    document.addEventListener('pointerdown', onOutside, true);
+    tools.addEventListener('focusout', event => { if (!tools.contains(event.relatedTarget)) closeTools(); });
+  }
   let disposed = false;
   let cancel = null;
   let comparing = false;
@@ -424,7 +434,13 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     document.body.append(link); link.click(); link.remove();
     window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 10000);
   }
-  function busy(value) { trigger.disabled = value; button.disabled = value; comparison.disabled = value; }
+  function busy(value) {
+    if (shared) shared.setBusy(value);
+    else {
+      trigger.disabled = value; button.disabled = value; comparison.disabled = value;
+      if (!value) window.setTimeout(adopt, 0);
+    }
+  }
   function settlePhase() {
     return new Promise(resolve => {
       const timer = window.setTimeout(() => { cancel = null; resolve(true); }, 500);
@@ -478,11 +494,21 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     } catch (error) { window.alert('Nie udało się zapisać raportu motywu: ' + error.name); }
     finally { if (!disposed) busy(false); }
   });
-  return () => {
+  let adoptedCleanup = null;
+  function cleanup() {
     disposed = true;
     cancel?.();
     if (comparing) runtime.setSuspended(false);
+    window.removeEventListener('gogatki-performance-ready', adopt);
     document.removeEventListener('pointerdown', onOutside, true);
-    tools.remove();
-  };
+    if (shared) button.remove();
+    else { tools.remove(); }
+  }
+  function adopt() {
+    if (shared || disposed || cancel || comparing || !window.__gogatkiPerformance?.tools) return;
+    cleanup();
+    adoptedCleanup = installCyberpunkNiDiagnostics(window, theme, readValue, runtime);
+  }
+  if (!shared) window.addEventListener('gogatki-performance-ready', adopt);
+  return () => { cleanup(); adoptedCleanup?.(); };
 }

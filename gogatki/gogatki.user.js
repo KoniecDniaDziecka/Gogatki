@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gogatki — panel dodatków
 // @namespace    gogatek.local
-// @version      0.9.15
+// @version      0.9.16
 // @description  Wspólny panel i przełączniki dodatków do Margonem.
 // @match        https://*.margonem.pl/*
 // @match        https://*.margonem.com/*
@@ -350,6 +350,33 @@ input[type="checkbox"]:disabled{opacity:.45;cursor:not-allowed}
             throw error;
         }
     }
+    async function loadPerformanceTools() {
+        const cacheKey = 'gogatki:performance:source:v1';
+        let stopped = false;
+        window.addEventListener('pagehide', () => { stopped = true; }, { once: true });
+        const install = source => {
+            let definition;
+            const registry = Object.freeze({ register(value) {
+                if (definition || value?.apiVersion !== 1 || typeof value.create !== 'function') throw Error('Nieprawidłowy plik narzędzi.');
+                definition = value;
+            } });
+            new Function('GogatkiPerformanceRuntime', 'unsafeWindow', source)(registry, window);
+            if (!definition) throw Error('Brak definicji narzędzi.');
+            definition.create({ readValue: GM_getValue, writeValue: GM_setValue, getContext: () => ({ version: installedVersion,
+                modules: modules.map(mod => ({ id: mod.id, name: mod.name, url: mod.url, enabled: preferences[mod.id] === true, running: active.has(mod.id) })) }) });
+            if (!window.__gogatkiPerformance) throw Error('Nie udało się uruchomić narzędzi.');
+        };
+        try {
+            const source = await fetchSource('https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/performance.js?t=' + Date.now());
+            if (stopped) return;
+            install(source);
+            try { GM_setValue(cacheKey, source); } catch {}
+        } catch (error) {
+            if (stopped) return;
+            try { const cached = GM_getValue(cacheKey, null); if (typeof cached !== 'string') throw error; install(cached); }
+            catch { console.warn('[Gogatki] Narzędzia pomiaru płynności są niedostępne:', error); }
+        }
+    }
     async function loadDock() {
         if (typeof window.__gogatkiTileDock?.isDocked === 'function') { dockMessage = ''; render(); return; }
         try {
@@ -390,7 +417,7 @@ input[type="checkbox"]:disabled{opacity:.45;cursor:not-allowed}
                     definition = value;
                 }});
                 // Evaluate in the userscript context, passing its GM bindings explicitly.
-                const evaluate = new Function('GogatkiRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', source);
+                const evaluate = new Function('GogatkiRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', source + '\n//# sourceURL=gogatki-module-' + mod.id + '.js');
                 evaluate(registry, window, GM_getValue, GM_setValue);
                 if (!definition) throw new Error('Źródło nie zawiera dodatku.');
                 loaded.set(mod.id, definition);
@@ -448,6 +475,7 @@ input[type="checkbox"]:disabled{opacity:.45;cursor:not-allowed}
 const fallbackCatalogue = {"schemaVersion":1,"modules":[{"id":"ulepa","name":"Ulepa","description":"Ulepszanie i rozbijanie przedmiotów","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/ulepa.js?v=1.2.13"},{"id":"lootfilter","name":"Lootfilter","description":"Filtry łupu po walce","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/lootfilter.js?v=1.0.19"},{"id":"wolacz","name":"Wołacz Kolosy","description":"Wołanie na globalny według mapy i grupy","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/wolacz.js?v=1.4.13"},{"id":"gift","name":"Gift","description":"Odbieranie darmowych nagród z aktualności i kalendarza.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/gift.js?v=1.0.15"},{"id":"wolacz-ide","name":"Wołacz + idę","description":"Wołanie na E2 i wiadomość „Ide” przez Lootlog klanowy Death Sentence.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/wolacz-ide.js?v=2026.11.06.1"},{"id":"pvp-info","name":"PVP Info","description":"Powiadomienia o walkach PvP i ich wynikach na czacie klanowym.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/pvp-info.js?v=1.0.9"},{"id":"anty-x","name":"Anty X","description":"Filtr ataków PvP według relacji, poziomów i listy chronionych graczy.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/anty-x.js?v=1.0.7"},{"id":"auto-tp","name":"Auto TP","description":"Użycie przedmiotu po walce, przy wrogu lub z ucieczką.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/auto-tp.js?v=1.0.4"},{"id":"qf","name":"QF","description":"Szybka walka według typu potworów, wielkości grupy i poziomów.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/qf.js?v=1.0.4"},{"id":"better-x","name":"Better X","description":"Atakowanie i dobijanie graczy; domyślny skrót X, próby co 200–350 ms.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/better-x.js?v=1.0.0"},{"id":"strategy","name":"Strategy","description":"Kolejka umiejętności i warunkowe zestawy ruchów w walce.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/strategy.js?v=1.2.0"},{"id":"kamyki","name":"Kamyki","description":"Obrazki potworów na kamieniach teleportujących. Piramida w docku włącza i wyłącza nakładki.","url":"https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/kamyki.js?v=0.25.0"}]};
     installMainLauncher(cleanup => window.addEventListener('pagehide', cleanup, {once:true}));
     void loadDock();
+    void loadPerformanceTools();
     updateCatalogue();
     installUpdateNotice(fetchSource);
     }
