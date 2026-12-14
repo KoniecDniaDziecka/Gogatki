@@ -7,13 +7,13 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 (async () => {
     const { createMapModel, hasEnemyInRadar } = new Function(read('sources/mapa-podreczna/model.js') + '\nreturn { createMapModel, hasEnemyInRadar };')();
     const hero = { x: 10, y: 10 };
-    for (const kind of ['enemy', 'clanEnemy']) {
+    for (const kind of ['enemy', 'clanEnemy', 'other']) {
         assert(hasEnemyInRadar([{ kind, x: 14, y: 14 }], hero, 4), 'The visible square includes its corners');
         assert(hasEnemyInRadar([{ kind, x: 6, y: 6 }], hero, 4));
         assert(!hasEnemyInRadar([{ kind, x: 15, y: 10 }], hero, 4));
         assert(!hasEnemyInRadar([{ kind, x: 10, y: 5 }], hero, 4));
     }
-    for (const kind of ['other', 'friend', 'clan', 'ally', 'party']) {
+    for (const kind of ['friend', 'clan', 'ally', 'party']) {
         assert(!hasEnemyInRadar([{ kind, x: 10, y: 10, hostile: true }], hero, 4), kind + ' does not trigger an enemy alert');
     }
     for (const invalid of [null, undefined, '', NaN, Infinity]) {
@@ -23,13 +23,15 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     }
     assert(!hasEnemyInRadar([], hero, 4));
     assert(!hasEnemyInRadar([{ kind: 'enemy', x: 10, y: 10 }], hero, 0));
-    const model = createMapModel({ Engine: {
-        hero: { d: { id: 1, ...hero } }, map: { d: { id: 1, x: 32, y: 16, visibility: 4 } },
-        others: { check: () => ({ 20: { d: { id: 20, relation: 3, x: 11, y: 10, nick: 'Enemy' } } }) }
-    } }, { mmShowOthers: false }, { text: 'unmatched search' }, () => {});
-    const snapshot = model.snapshot();
-    assert.equal(snapshot.objects.length, 0);
-    assert(hasEnemyInRadar(snapshot.players, snapshot.hero, 4), 'Hidden markers and search never suppress enemy detection');
+    for (const relation of [1, 3]) {
+        const model = createMapModel({ Engine: {
+            hero: { d: { id: 1, ...hero } }, map: { d: { id: 1, x: 32, y: 16, visibility: 4 } },
+            others: { check: () => ({ 20: { d: { id: 20, relation, x: 11, y: 10, nick: 'Player' } } }) }
+        } }, { mmShowOthers: false }, { text: 'unmatched search' }, () => {});
+        const snapshot = model.snapshot();
+        assert.equal(snapshot.objects.length, 0);
+        assert(hasEnemyInRadar(snapshot.players, snapshot.hero, 4), 'Hidden markers and search never suppress enemy or stranger detection');
+    }
 
     const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
     try {
@@ -78,12 +80,12 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
         await expectAlert(true);
         await update({ 20: { x: 6, y: 1 } }); await expectAlert(false);
         await update({ 20: { x: 5, y: 5 } }); await expectAlert(true);
-        for (const relation of [2, 1, 4, 5, 7]) {
+        for (const relation of [2, 4, 5, 7]) {
             await update({ 20: { relation } }); await expectAlert(false);
             await update({ 20: { relation: 3 } }); await expectAlert(true);
         }
-        for (const relation of [3, 6, 8, 'cl-en']) {
-            await update({ 20: { relation: 1 } }); await expectAlert(false);
+        for (const relation of [3, 6, 8, 'cl-en', 1, 'none']) {
+            await update({ 20: { relation: 2 } }); await expectAlert(false);
             await update({ 20: { relation } }); await expectAlert(true);
         }
         // Hero motion must update the alert even between 200 ms snapshot ticks.
@@ -92,7 +94,9 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
         await page.evaluate(() => { Object.assign(Engine.hero.d, { x: 1, y: 1 }); });
         await expectAlert(true);
         await page.evaluate(() => { pauseMapTicks = false; });
-        await update({ 21: { x: 2, y: 2, relation: 3 }, 20: { del: 1 } }); await expectAlert(true);
+        await update({ 20: { relation: 1, x: 6, y: 1 } }); await expectAlert(false);
+        await update({ 20: { x: 5, y: 5 } }); await expectAlert(true);
+        await update({ 21: { x: 2, y: 2, relation: 1 }, 20: { del: 1 } }); await expectAlert(true);
         await update({ 21: { del: 1 } }); await expectAlert(false);
         await update({ 22: { x: 2, y: 2, relation: 3 } }); await expectAlert(true);
         await page.evaluate(() => { Engine.map.d.id = 2; window.players = {}; }); await expectAlert(false);

@@ -1,4 +1,4 @@
-// Mapa podręczna+ 1.1.6 — enhancement of the native NI window with Fog Light.
+// Mapa podręczna+ 1.1.7 — enhancement of the native NI window with Fog Light.
 GogatkiRuntime.register({
     id: 'mapa-podreczna',
     name: 'Mapa+',

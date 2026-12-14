@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mapa podręczna+ — samodzielna (NI)
 // @namespace    gogatki.local.mapa-podreczna.standalone
-// @version      1.1.6
+// @version      1.1.7
 // @description  Oznaczenia, filtry, wyszukiwarka i Fog Light w mapie podręcznej NI, bez panelu Gogatków.
 // @author       Gogatki; model danych: Dark-Sad 6.1.5; Fog Light: Maddonz (Barlag)
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
     let definition;
     // A private registry keeps the identical module independent of Gogatki's loader.
     const GogatkiRuntime = Object.freeze({ register(value) { definition = value; } });
-// Mapa podręczna+ 1.1.6 — enhancement of the native NI window with Fog Light.
+// Mapa podręczna+ 1.1.7 — enhancement of the native NI window with Fog Light.
 GogatkiRuntime.register({
     id: 'mapa-podreczna',
     name: 'Mapa+',
@@ -675,12 +675,12 @@ net.on('cl', (cl) => {
 
 }
 
-// Radar alerts use all live players, independently of marker filters and search.
+// Radar alerts include enemies and strangers, independently of marker filters and search.
 function hasEnemyInRadar(players, hero, visibility) {
     const valid = value => value != null && value !== '' && Number.isFinite(Number(value));
     if (!Array.isArray(players) || !valid(hero?.x) || !valid(hero?.y) || !valid(visibility) || Number(visibility) <= 0) return false;
     const x = Number(hero.x), y = Number(hero.y), range = Number(visibility);
-    return players.some(player => (player?.kind === 'enemy' || player?.kind === 'clanEnemy') &&
+    return players.some(player => (player?.kind === 'enemy' || player?.kind === 'clanEnemy' || player?.kind === 'other') &&
         valid(player.x) && valid(player.y) && Math.abs(Number(player.x)-x) <= range && Math.abs(Number(player.y)-y) <= range);
 }
 
