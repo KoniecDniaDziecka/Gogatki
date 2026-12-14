@@ -115,11 +115,16 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
 
     let config, storageKey, panel, ui, status, preview, timer;
     let active = false, busy = false, stopped = false, pending = null, hookInstalled = false;
+    let resumeAfterBattle = null, resumeRevision = 0;
     let buffer = new Set(), loot = new Set(), manualIds = [], manualSignature = '';
     const engine = () => window.Engine;
     const hero = () => engine()?.hero?.d || window.hero;
     const lock = () => engine()?.lock || window.g?.lock;
     const inBattle = () => !!lock()?.check?.('battle');
+    function cancelBattleResume() { resumeAfterBattle = null; resumeRevision++; }
+    function battleInterrupted(message = 'Rozpoczęła się walka. Kolejka została zatrzymana.') {
+        return Object.assign(Error(message), { code: 'ULEPA_BATTLE' });
+    }
     function items() {
         const source = engine()?.items?.test?.()?.items || window.g?.item;
         if (!source) throw Error('Gra nie udostępnia jeszcze ekwipunku.');
@@ -207,7 +212,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         return new Promise((resolve, reject) => {
             if (pending) return reject(Error('Poprzednie żądanie jeszcze trwa.'));
             if (stopped) return reject(Error('Zatrzymano.'));
-            if (inBattle()) return reject(Error('Poczekaj na zakończenie walki.'));
+            if (inBattle()) return reject(battleInterrupted('Poczekaj na zakończenie walki.'));
             const timeout = setTimeout(() => {
                 if (pending === entry) pending = null;
                 reject(Error('Brak odpowiedzi gry. Zatrzymano bez ponawiania żądania.'));
@@ -246,13 +251,14 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         if (+hero()?.lvl < 20) throw Error('Wymagany poziom postaci: 20.');
         busy = true;
         stopped = false;
+        const resumeContext = { character: storageKey, revision: resumeRevision };
         let completed = 0;
         try {
             // Rebuild before every batch, since inventory, binding and enhancement level can change.
             let remaining = [...new Set(ids.map(String))];
             while (remaining.length && !stopped) {
                 assertCharacter();
-                if (inBattle()) throw Error('Rozpoczęła się walka. Kolejka została zatrzymana.');
+                if (inBattle()) throw battleInterrupted();
                 let batch = plan(remaining, snapshot, getItem)[0];
                 if (!batch) break;
                 const opened = await request('artisanship&action=open', ['artisanship', 'enhancement', 'message']);
@@ -283,9 +289,28 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
                 if (data.message) console.info('[Ulepa]', data.message);
             }
             if (!stopped) say(`Zakończono. Przetworzono składników: ${completed}.`);
+        } catch (error) {
+            if (error.code === 'ULEPA_BATTLE') error.resumeContext = resumeContext;
+            throw error;
         } finally { busy = false; }
     }
     function fail(error) {
+        const context = error.resumeContext;
+        if (error.code === 'ULEPA_BATTLE' && context) {
+            // STOP or changed processing settings cancel the interrupted run.
+            if (context.revision !== resumeRevision) return;
+            if (context.character === characterKey() && storageKey === context.character) {
+                resumeAfterBattle = context;
+                stopped = true;
+                invalidate();
+                ui.stop.textContent = 'STOP';
+                ui.notice.hidden = false;
+                ui.notice.textContent = `${error.message} Po walce ponownie sprawdzę ekwipunek i wznowię kolejkę.`;
+                say(ui.notice.textContent);
+                return;
+            }
+        }
+        cancelBattleResume();
         active = false;
         stopped = true;
         ui.stop.textContent = 'Wznów';
@@ -296,6 +321,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
     const signature = () => JSON.stringify(config);
     function makePreview() {
         if (busy) return say('Poczekaj na zakończenie kolejki.');
+        cancelBattleResume();
         try {
             invalidate();
             const jobs = plan(items().map(item => item.id), config, getItem);
@@ -316,6 +342,28 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             ui.run.setAttribute('aria-label', ui.run.title);
             say(manualIds.length ? 'Sprawdź listę poniżej, następnie uruchom operację.' : 'Brak pasujących składników lub celu ulepszania.');
         } catch (error) { fail(error); }
+    }
+    async function runPreview() {
+        cancelBattleResume();
+        if (manualSignature !== signature()) return invalidate();
+        const ids = [...manualIds]; invalidate();
+        try { await processIds(ids, structuredClone(config)); } catch (error) { fail(error); }
+    }
+    async function resumeInterruptedQueue() {
+        if (!resumeAfterBattle) return false;
+        if (storageKey !== characterKey()) {
+            fail(Error('Zmieniono postać. Odśwież grę, aby wczytać jej ustawienia.'));
+            return true;
+        }
+        if (busy || inBattle() || lock()?.check?.('crafting')) return true;
+        resumeAfterBattle = null;
+        stopped = false;
+        ui.stop.textContent = active ? 'STOP' : 'Wznów';
+        ui.notice.hidden = true;
+        // Use the same fresh inventory scan and validation as the magnifier/play.
+        makePreview();
+        if (!ui.run.disabled) await runPreview();
+        return true;
     }
     function refreshTargets() {
         const available = items().filter(item => item.loc === 'g' && targetOK(item));
@@ -381,6 +429,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
     async function tick() {
         try {
             syncTargetView();
+            if (await resumeInterruptedQueue()) return;
             if (!busy && hookInstalled && config.target && inspectedTarget !== String(config.target) && getItem(config.target)) {
                 await inspectTarget(config.target);
             }
@@ -458,6 +507,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             input.onchange = () => { config.classes = input.checked ? [...new Set([...config.classes, cl])] : config.classes.filter(value => value !== cl); settingsChanged(); };
         }
         function settingsChanged() {
+            cancelBattleResume();
             // Stop an old batch when options change, preserving the automation state.
             stopped = busy || !active; buffer.clear();
             invalidate(); save(); renderSlots(); ui.notice.hidden = true;
@@ -476,13 +526,11 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         }
         ui.refresh.onclick = () => { try { inspectedTarget = ''; refreshTargets(); renderSlots(); } catch (error) { fail(error); } };
         ui.scan.onclick = makePreview;
-        ui.run.onclick = async () => {
-            if (manualSignature !== signature()) return invalidate();
-            const ids = [...manualIds]; invalidate();
-            try { await processIds(ids, structuredClone(config)); } catch (error) { fail(error); }
-        };
+        ui.run.onclick = runPreview;
         ui.stop.onclick = () => {
-            if (!active && !busy) {
+            const enable = !active && !busy && !resumeAfterBattle;
+            cancelBattleResume();
+            if (enable) {
                 active = true; stopped = false; buffer.clear(); loot.clear();
                 ui.stop.textContent = 'STOP'; say('Automatyka włączona — obejmuje łup z kolejnych walk.');
                 return;
@@ -575,7 +623,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             hook(); active = true; stopped = false; ui.stop.textContent = 'STOP';
         } catch (error) { fail(error); ui.stop.disabled = true; ui.scan.disabled = true; }
         timer = setInterval(tick, 1000);
-        window.addEventListener('pagehide', () => { clearInterval(timer); active = false; stopped = true; });
+        window.addEventListener('pagehide', () => { clearInterval(timer); cancelBattleResume(); active = false; stopped = true; });
         return true;
     }
     let attempts = 0;
