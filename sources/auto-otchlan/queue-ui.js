@@ -9,7 +9,7 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
     const bind=()=>{if(!String(w.name).includes(marker+tabId))w.name=String(w.name)+marker+tabId},unbind=()=>{w.name=String(w.name).replace(marker+tabId,'')};
     const context=()=>({id:Number(w.Engine?.hero?.d?.id||w.hero?.id),world:w.location.hostname.split('.')[0],account:cookie('user_id')});
     let closeKey='',closeAt=0,closeAttempts=0;
-    let chars=store.get('chars',[]),settings=store.get('settings',{order:[],selected:[]}),loading=false,aborted=false,abort=null,renderKey='';
+    let chars=store.get('chars',[]),settings=store.get('settings',{order:[],selected:[]}),loading=false,aborted=false,abort=null,renderKey='',selectedWorld='';
     if(!Array.isArray(chars))chars=[];if(!settings||!Array.isArray(settings.order)||!Array.isArray(settings.selected))settings={order:[],selected:[]};
     try{const native=gameCharacters(w.localStorage,account);if(!chars.length&&native.length)chars=native}catch{}
     const statusKnown=()=>validAbyssStage(state.summary)&&state.progressAt!=null&&abyssDay(state.progressAt)===abyssDay();
@@ -71,19 +71,30 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
             else throw Error('Nie znaleziono mechanizmu zmiany postaci.');
         }
     }});
-    area.innerHTML='<div class="actions"><button type="button" data-load-characters>Wczytaj postacie</button></div><div class="character-list" data-character-list></div><div class="actions"><button type="button" data-start-queue>Uruchom kolejkę</button><button type="button" data-stop-queue>Zatrzymaj</button></div><p class="hint" data-queue-progress>Wybierz postacie i ustaw kolejność strzałkami.</p>';
+    area.innerHTML='<div class="actions"><button type="button" data-load-characters>Wczytaj postacie</button></div><label class="row"><span>Serwer</span><select data-character-world aria-label="Serwer postaci"></select></label><p class="hint" data-character-hint></p><div class="character-list" data-character-list></div><div class="actions"><button type="button" data-start-queue>Uruchom kolejkę</button><button type="button" data-stop-queue>Zatrzymaj</button></div><p class="hint" data-queue-progress>Wybierz postacie i ustaw kolejność strzałkami.</p>';
     function ordered(){const keys=[...new Set([...settings.order,...chars.map(abyssCharKey)])];return keys.map(key=>chars.find(c=>abyssCharKey(c)===key)).filter(Boolean)}
     function saveSettings(){store.set('settings',settings);renderKey='';render()}
-    function render(){if(aborted)return;const run=queue.run(),running=!!run?.running,key=JSON.stringify([chars,settings,loading,running,run?.index,run?.phase,run?.message]);if(key===renderKey)return;renderKey=key;
+    function render(){if(aborted)return;
+        const worlds=[...new Set(chars.map(char=>char.world))].sort((a,b)=>a.localeCompare(b));
+        if(!worlds.includes(selectedWorld))selectedWorld='';
+        const run=queue.run(),running=!!run?.running,key=JSON.stringify([chars,settings,selectedWorld,loading,running,run?.index,run?.phase,run?.message]);if(key===renderKey)return;renderKey=key;
         area.querySelector('[data-load-characters]').disabled=loading||running;area.querySelector('[data-start-queue]').disabled=loading||running||!settings.selected.length;area.querySelector('[data-stop-queue]').disabled=!queue.active();
         area.querySelector('[data-queue-progress]').textContent=run?.message||'Wybierz postacie i ustaw kolejność strzałkami.';
+        const worldSelect=area.querySelector('[data-character-world]');
+        worldSelect.replaceChildren(new Option('Wybierz serwer…',''));
+        for(const world of worlds)worldSelect.add(new Option(world.charAt(0).toUpperCase()+world.slice(1),world));
+        worldSelect.value=selectedWorld;worldSelect.disabled=loading||!worlds.length;
+        area.querySelector('[data-character-hint]').textContent=!worlds.length?'Wczytaj postacie, a następnie wybierz serwer.':
+            (!selectedWorld?'Wybierz serwer, aby zobaczyć postacie. ':'Numery oznaczają kolejność między serwerami. ')+'Wybrano łącznie: '+settings.selected.length+'.';
         const list=area.querySelector('[data-character-list]');list.replaceChildren();const entries=ordered();
         for(const [index,char]of entries.entries()){
+            if(char.world!==selectedWorld)continue;
             const key=abyssCharKey(char),row=doc.createElement('div');row.className='character-row';row.dataset.character=key;const label=doc.createElement('label'),input=doc.createElement('input');input.type='checkbox';input.checked=settings.selected.includes(key);input.disabled=running;input.setAttribute('aria-label','Wybierz '+char.nick+' ('+char.world+')');
             input.onchange=()=>{settings.selected=input.checked?[...new Set([...settings.selected,key])]:settings.selected.filter(k=>k!==key);saveSettings()};const text=doc.createElement('span');text.textContent=(index+1)+'. '+char.nick+' ('+char.world+') · '+(Number.isFinite(Number(char.lvl))&&Number(char.lvl)>0?Number(char.lvl)+' lvl':'poziom ?');label.append(input,text);row.append(label);
             for(const [delta,glyph,title]of [[-1,'M6 14l6-6 6 6','Przesuń w górę'],[1,'M6 10l6 6 6-6','Przesuń w dół']]){const button=doc.createElement('button');button.type='button';button.title=title;button.setAttribute('aria-label',title+' — '+char.nick);button.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="'+glyph+'"/></svg>';button.disabled=running||index+delta<0||index+delta>=entries.length;button.onclick=()=>{const order=entries.map(abyssCharKey);[order[index],order[index+delta]]=[order[index+delta],order[index]];settings.order=order;saveSettings()};row.append(button)}list.append(row);
         }
     }
+    area.querySelector('[data-character-world]').onchange=event=>{selectedWorld=event.target.value;renderKey='';render()};
     area.querySelector('[data-load-characters]').onclick=async()=>{
         if(loading||queue.run()?.running)return;if(cookie('user_id')!==account){status('Zmieniono konto. Odśwież grę.');return}loading=true;abort=new AbortController();render();const originalAccount=account;
         try{
@@ -95,7 +106,7 @@ function installAbyssCharacterQueue({w,root,state,config,controller,ready,read,s
                 if(cookie('user_id')!==originalAccount)throw Error('Zmieniono konto.');if(!response.ok)throw Error('Nie udało się pobrać postaci (HTTP '+response.status+').');
                 const data=await response.json();if(aborted)return;chars=normalizeChars(data);store.set('chars',chars);
             }finally{w.clearTimeout(timer)}}
-            settings.order=[...new Set([...settings.order,...chars.map(abyssCharKey)])].filter(key=>chars.some(c=>abyssCharKey(c)===key));settings.selected=settings.selected.filter(key=>chars.some(c=>abyssCharKey(c)===key));store.set('settings',settings);status('Lista postaci wczytana. Zaznacz postacie i ustaw kolejność.');
+            settings.order=[...new Set([...settings.order,...chars.map(abyssCharKey)])].filter(key=>chars.some(c=>abyssCharKey(c)===key));settings.selected=settings.selected.filter(key=>chars.some(c=>abyssCharKey(c)===key));store.set('settings',settings);status('Lista postaci wczytana. Wybierz serwer, aby zobaczyć postacie.');
         }catch(error){if(!aborted)status((chars.length?'Zachowano poprzednią listę. ':'')+error.message)}finally{loading=false;abort=null;renderKey='';render()}
     };
     area.querySelector('[data-start-queue]').onclick=()=>{try{if(cookie('user_id')!==account)throw Error('Zmieniono konto. Odśwież grę.');queue.start(ordered().filter(c=>settings.selected.includes(abyssCharKey(c))));render()}catch(error){status(error.message)}};

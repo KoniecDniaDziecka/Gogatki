@@ -1,7 +1,7 @@
 """Build Otchłań+ and standalone from their shared controller, transport and UI."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-version='2.0.0'
+version='2.0.1'
 core=(root/'sources/auto-otchlan/core.js').read_text()
 runtime=(root/'sources/auto-otchlan/runtime.js').read_text()
 assert runtime.count('// __CORE__')==1

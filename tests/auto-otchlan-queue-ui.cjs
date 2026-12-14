@@ -35,12 +35,30 @@ function setup({ni,chars}){
 }
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});try{for(const ni of [true,false]){const context=await browser.newContext({viewport:{width:1100,height:900}}),p=await context.newPage(),errors=[];p.setDefaultTimeout(15000);p.on('pageerror',e=>errors.push(e.message));
  await context.route('https://*.margonem.pl/**',r=>r.request().url().includes('public-api.')?r.fulfill({contentType:'application/json',headers:{'Access-Control-Allow-Origin':new URL(r.request().headers().origin||'https://alpha.margonem.pl').origin,'Access-Control-Allow-Credentials':'true'},body:JSON.stringify(chars)}):r.fulfill({contentType:'text/html',body:'<html><body style="background:#333a40"></body></html>'}));
- await p.addInitScript({content:'('+setup.toString()+')('+JSON.stringify({ni,chars})+');\n'+source});await p.goto('https://alpha.margonem.pl/');const host=p.locator('#gogatki-auto-otchlan');await host.waitFor();await host.locator('summary').click();await host.locator('[data-load-characters]').click();await p.waitForFunction(()=>document.querySelector('#gogatki-auto-otchlan').shadowRoot.querySelectorAll('.character-row').length===3);
- await host.getByRole('button',{name:'Przesuń w górę — Druga',exact:true}).click();assert.deepEqual(await host.locator('.character-row').evaluateAll(rows=>rows.map(r=>r.dataset.character)),['alpha:1','beta:2','alpha:3']);for(const nick of ['Pierwsza','Druga','Trzecia'])await host.getByRole('checkbox',{name:new RegExp('^Wybierz '+nick)}).check();
+ await p.addInitScript({content:'('+setup.toString()+')('+JSON.stringify({ni,chars})+');\n'+source});await p.goto('https://alpha.margonem.pl/');const host=p.locator('#gogatki-auto-otchlan');await host.waitFor();await host.locator('summary').click();
+ const servers=host.getByRole('combobox',{name:'Serwer postaci'}),rows=host.locator('.character-row');
+ assert.equal(await servers.isDisabled(),true);assert.equal(await rows.count(),0);
+ await host.locator('[data-load-characters]').click();await p.waitForFunction(()=>document.querySelector('#gogatki-auto-otchlan').shadowRoot.querySelector('[data-character-world]').options.length===3);
+ assert.equal(await servers.inputValue(),'');assert.equal(await rows.count(),0,'loading characters only exposes servers, not an unfiltered character list');
+ assert.deepEqual(await servers.locator('option').evaluateAll(options=>options.map(o=>o.value)),['','alpha','beta']);
+ await servers.selectOption('alpha');assert.deepEqual(await rows.evaluateAll(rows=>rows.map(r=>r.dataset.character)),['alpha:1','alpha:3']);
+ await host.getByRole('checkbox',{name:/^Wybierz Pierwsza/}).check();
+ await servers.selectOption('beta');assert.deepEqual(await rows.evaluateAll(rows=>rows.map(r=>r.dataset.character)),['beta:2']);
+ await host.getByRole('button',{name:'Przesuń w górę — Druga',exact:true}).click();
+ assert.deepEqual(await p.evaluate(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:settings',{}).order),['alpha:1','beta:2','alpha:3'],'arrows preserve the shared queue order while other servers are hidden');
+ await host.getByRole('checkbox',{name:/^Wybierz Druga/}).check();
+ await servers.selectOption('alpha');assert(await host.getByRole('checkbox',{name:/^Wybierz Pierwsza/}).isChecked(),'switching servers preserves selection');
+ await host.getByRole('checkbox',{name:/^Wybierz Trzecia/}).check();
+ await servers.selectOption('');assert.equal(await rows.count(),0);assert.equal(await host.locator('[data-start-queue]').isEnabled(),true,'hidden selections remain part of the queue');
+ assert((await host.locator('[data-character-hint]').textContent()).includes('Wybrano łącznie: 3'));
+ await p.reload();await host.waitFor();await host.locator('summary').click();
+ assert.equal(await servers.inputValue(),'');assert.equal(await rows.count(),0,'cached characters also stay hidden until a server is chosen');
+ await servers.selectOption('beta');assert(await host.getByRole('checkbox',{name:/^Wybierz Druga/}).isChecked(),'saved selection on another server survives reload');
+ await servers.selectOption('alpha');assert.equal(await rows.locator('input:checked').count(),2);
  await host.locator('[data-start-queue]').click();await p.waitForFunction(()=>fixture().commands.some(q=>q==='1:match&a=signin'));assert.deepEqual(await p.evaluate(()=>fixture().switches),[]);
  await p.evaluate(()=>{window.rejectRewards=true;finishAbyss()});await p.waitForFunction(()=>document.querySelector('#gogatki-auto-otchlan').shadowRoot.querySelector('[role=status]').textContent.includes('Brak miejsca'));assert.deepEqual(await p.evaluate(()=>fixture().switches),[],'a rejected reward must not advance the character');await p.evaluate(()=>window.rejectRewards=false);await host.locator('[data-collect]').click();await p.waitForURL('https://beta.margonem.pl/',{timeout:20000});await host.waitFor();await p.waitForFunction(()=>fixture().commands.some(q=>q==='2:match&a=signin'));
  await p.reload();await host.waitFor();await p.waitForFunction(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null)?.index===1);await p.evaluate(()=>finishAbyss());await p.waitForURL('https://alpha.margonem.pl/',{timeout:20000});await host.waitFor();await p.waitForFunction(()=>fixtureHero.id===3&&fixture().commands.some(q=>q==='3:match&a=signin'));
  await p.evaluate(()=>finishAbyss());await p.waitForFunction(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null)?.running===false,{},{timeout:20000});const run=await p.evaluate(()=>GM_getValue('gogatki:abyss:queue:v1:pl:123:run',null));assert.deepEqual(run.completed,['alpha:1','beta:2','alpha:3']);assert.deepEqual(await p.evaluate(()=>fixture().switches),[2,3]);assert.equal(await p.evaluate(()=>GM_getValue('gogatki:auto-otchlan:settings:v1',{}).enabled),false);assert.equal(await p.evaluate(()=>String(window.name).includes('__gogatki_abyss_queue__')),false);assert.deepEqual(errors,[]);
- await context.close();console.log((ni?'NI':'SI')+': PASS '+(standalone?'standalone':'module')+' character fetch, custom order, no early switching, final-stage collection, native close, cross-world navigation, reload resume, saved completion and stop.');}
+ await context.close();console.log((ni?'NI':'SI')+': PASS '+(standalone?'standalone':'module')+' server-first character filtering, cross-server selection and saved order, no early switching, final-stage collection, native close, cross-world navigation, reload resume, saved completion and stop.');}
 }finally{await browser.close()}})().catch(error=>{console.error(error);process.exitCode=1});
 
