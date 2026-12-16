@@ -29,8 +29,20 @@ for icon in ("opacity", "settings"):
                             lambda _m: f'  background-image: url("{uri}") !important; /* {marker} */', CSS)
         if count != 1:
             raise ValueError(f"Brak jednoznacznego miejsca na ikonę {marker}")
+for icon in ("pvp-consent-off", "pvp-consent-on"):
+    glyph = (ROOT / f"assets/{icon}.svg").read_text()
+    for state in ("", "-hover"):
+        source = glyph
+        if state:
+            for muted, bright in {"#253640": "#304854", "#7f9da8": "#a2bdc6", "#488581": "#75cfc4", "#9cb6c5": "#c7e0e5", "#382a34": "#4a303e", "#c56e7c": "#ee9aaa", "#ecafb8": "#ffd4da"}.items():
+                source = source.replace(muted, bright)
+        uri = "data:image/svg+xml," + quote(source, safe="='/:,.-")
+        marker = f"cp-{icon}{state}"
+        CSS, count = re.subn(rf"(?m)^  --{marker}: .*;$", lambda _m: f'  --{marker}: url("{uri}");', CSS)
+        if count != 1:
+            raise ValueError(f"Brak jednoznacznego miejsca na ikonę {marker}")
 (ROOT / "cyberpunk-ni.css").write_text(CSS)
-BUNDLE = {"id": "cyberpunk-ni", "schema": 1, "version": "0.2.93", "css": CSS}
+BUNDLE = {"id": "cyberpunk-ni", "schema": 1, "version": "0.2.94", "css": CSS}
 HEADER = """// ==UserScript==
 // @name         Cyberpunk NI
 // @namespace    local.margonem.cyberpunk-ni
