@@ -283,6 +283,40 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     });
   }
 
+  function pvpConsentSnapshot() {
+    // Odczyt wyłącznie w ręcznym raporcie; nie przełącza zgody na PvP.
+    const buttons = [...document.querySelectorAll('.character_wrapper .pvp-btn,.pvp-btn')].slice(0, 4);
+    const elements = buttons.flatMap(button => [button, ...button.querySelectorAll('*')].slice(0, 24));
+    const nodes = elements.map((element, index) => ({ ...describe(element), index,
+      parentIndex: elements.indexOf(element.parentElement),
+      before: styleData(window.getComputedStyle(element, '::before')),
+      after: styleData(window.getComputedStyle(element, '::after')) }));
+    const ancestors = buttons.map(button => {
+      const parents = [];
+      for (let parent = button.parentElement; parent && parents.length < 6; parent = parent.parentElement) parents.push(describe(parent));
+      return parents;
+    });
+    const rules = [], blockedSheets = [];
+    let visited = 0;
+    function collect(list, context) {
+      for (const rule of list) {
+        if (++visited > 20000 || rules.length >= 100) return;
+        if (rule.selectorText && /pvp|consent/i.test(rule.selectorText)) {
+          const matches = [];
+          try { elements.forEach((element, index) => { if (element.matches(rule.selectorText.replace(/::(?:before|after)\b/g, ''))) matches.push(index); }); } catch {}
+          // Zachowujemy również reguły drugiego stanu, bez przełączania ikony.
+          rules.push({ selector: rule.selectorText, context, matches,
+            declarations: Object.fromEntries([...rule.style].map(name => [name, { value: clean(rule.style.getPropertyValue(name)), priority: rule.style.getPropertyPriority(name) }])) });
+        } else if (rule.cssRules) collect(rule.cssRules, [...context, rule.name || rule.conditionText || rule.constructor.name]);
+      }
+    }
+    for (const sheet of document.styleSheets) {
+      try { collect(sheet.cssRules, [sheet.ownerNode?.id || (sheet.href ? url(sheet.href) : 'inline')]); }
+      catch { blockedSheets.push(sheet.href ? url(sheet.href) : 'inline'); }
+    }
+    return { schema: 1, nodes, ancestors, rules, blockedSheets, truncated: visited > 20000 || rules.length >= 100 };
+  }
+
   function capture({ duration = 10000, message = null } = {}) {
     return new Promise(resolve => {
       const started = window.performance.now();
@@ -294,6 +328,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
       report.battleAtStart = battleSnapshot();
       report.toolbarAtStart = toolbarSnapshot();
       report.craftingAtStart = craftingSnapshot();
+      report.pvpConsentAtStart = pvpConsentSnapshot();
       const surfaces = visibleSurfaces();
       report.mapSurfacesAtStart = surfaces.map(describe);
       report.surfaceSelection = 'up to 12 visible surfaces, largest first';
@@ -419,6 +454,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
         report.battleAtEnd = battleSnapshot();
         report.toolbarAtEnd = toolbarSnapshot();
         report.craftingAtEnd = craftingSnapshot();
+        report.pvpConsentAtEnd = pvpConsentSnapshot();
         resolve(report);
       }
       const timer = window.setTimeout(() => finish(false), duration);
