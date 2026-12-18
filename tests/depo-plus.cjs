@@ -21,9 +21,9 @@ async function fixture(browser, mode, options = {}) {
   page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(request.url()));
   await page.setContent('<style>.depo{width:200px;height:100px}</style><div class="depo" id="depo"><div class="card active"><span class="number">1</span></div></div>');
   await page.evaluate(({ mode, options, initial, source, dockSource }) => {
-    window.unsafeWindow = window; window.saved = {}; window.test = { items: structuredClone(initial), gameRequests: [] };
+    window.unsafeWindow = window; window.saved = {}; window.test = { items: structuredClone(options.initial || initial), gameRequests: [], writes: [] };
     window.GM_getValue = (key, fallback) => saved[key] ?? fallback;
-    window.GM_setValue = (key, value) => { saved[key] = structuredClone(value); };
+    window.GM_setValue = (key, value) => { saved[key] = structuredClone(value); test.writes.push(key); };
     window._g = (...args) => { test.gameRequests.push(args); throw Error('Depo+ must never send game requests'); };
     const native = function(packet, extra) {
       test.nativeThis = this; test.extra = extra; test.inputType = typeof packet;
@@ -112,12 +112,65 @@ async function fixture(browser, mode, options = {}) {
       await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details').length === 2);
       await tile.click();
       await p.setViewportSize({ width: 350, height: 360 });
+      await p.waitForFunction(() => { const r = document.getElementById('gogatki-depo-plus').getBoundingClientRect(); return r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; });
       const bounds = await f.host.boundingBox(); assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 350 && bounds.y + bounds.height <= 360);
       // An authoritative empty collection must replace, rather than reuse, old cached data.
       await p.evaluate(() => { test.items = {}; }); await f.scan();
       assert.equal(await f.host.locator('details').count(), 0);
       checks += 7; await f.done();
     }
-    console.log('Depo+: ' + checks + ' checks passed (NI/SI, cross-tab duplicates, exact variants, amounts, filtering, updates/deletions, cache, parser semantics, character changes, dock, resize, cleanup; no game requests).');
+    for (const mode of ['NI', 'SI']) {
+      const dataset = {}, ids = {}; let id = 100;
+      function stackGroup(name, amounts, capacities, extras = []) {
+        ids[name] = amounts.map((amount, index) => {
+          const current = ++id;
+          const stat = (extras[index]?.ammo ? 'ammo=' : 'amount=') + amount + (capacities[index] == null ? '' : ';capacity=' + capacities[index]) + (extras[index]?.bound ? ';permbound' : '');
+          dataset[current] = item(current, name, current - 100, stat, { cl: 16, tpl: extras[index]?.tpl ?? name });
+          return current;
+        });
+      }
+      stackGroup('Pasujące', [5, 10], [100, 100]);
+      stackGroup('Pełne', [100, 100], [100, 100]);
+      stackGroup('Jeden niepełny', [100, 20], [100, 100]);
+      stackGroup('Mieszane', [100, 20, 30], [100, 100, 100]);
+      stackGroup('Inne przypisanie', [20, 30], [100, 100], [{}, { bound: true }]);
+      stackGroup('Inny szablon', [20, 30], [100, 100], [{ tpl: 1 }, { tpl: 2 }]);
+      stackGroup('Inny limit', [20, 30], [50, 100]);
+      stackGroup('Nieznany limit', [3, 4], [null, null]);
+      stackGroup('Strzały', [2, 5], [10, 10], [{ ammo: true }, { ammo: true }]);
+      stackGroup('Zwój Czerwonego Smoka', [20, 30], [100, 100]);
+      stackGroup('Zwój zbiega', [1, 2], [5, 5]);
+      stackGroup('Limit jeden', [1, 1], [1, 1]);
+      for (let i = 0; i < 2; i++) { const current = ++id; dataset[current] = item(current, 'Zwykły przedmiot', current - 100); }
+      const f = await fixture(browser, mode, { initial: dataset }), p = f.page;
+      await f.open(); await f.scan();
+      for (const name of ['Pasujące', 'Mieszane', 'Strzały']) assert.equal(await f.group(name).locator('.merge-note').getAttribute('data-mergeable'), 'true', name + ' has compatible non-full stacks');
+      for (const name of ['Pełne', 'Jeden niepełny', 'Inne przypisanie', 'Inny szablon', 'Inny limit', 'Nieznany limit', 'Zwój Czerwonego Smoka', 'Zwój zbiega', 'Limit jeden', 'Zwykły przedmiot']) assert.equal(await f.group(name).locator('.merge-note').getAttribute('data-mergeable'), 'false', name + ' must not be suggested for merging');
+      assert.match(await f.group('Pełne').textContent(), /pełne stosy: 2/);
+      assert.match(await f.group('Pełne').textContent(), /100\/100 szt\. · pełny stos/);
+      assert.match(await f.group('Mieszane').textContent(), /Stosy do połączenia: 2 · pełne stosy: 1/);
+      assert.match(await f.group('Pasujące').textContent(), /5\/100 szt\. · można połączyć/);
+      assert.match(await f.group('Nieznany limit').textContent(), /Brak danych o limicie stosu/);
+      assert.match(await f.group('Zwój zbiega').textContent(), /Wykluczone w Stos\+/);
+      await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
+      assert.equal(await f.host.locator('details').count(), 3, 'Filter excludes full stacks and nonmergeable duplicate types');
+      await p.evaluate(({ a, b }) => test.parse({ item: { [a]: { stat: 'amount=50;capacity=100' }, [b]: { stat: 'amount=50;capacity=100' } } }), { a: ids['Pełne'][0], b: ids['Pełne'][1] });
+      await p.waitForFunction(() => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pełne'));
+      assert.equal(await f.host.locator('details').count(), 4, 'Capacity/quantity updates recalculate merge candidates');
+      await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=100;capacity=100' } } }), ids['Pasujące'][0]);
+      await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pasujące'));
+      await p.evaluate(() => { saved['stos-plus:global:v1'] = { excludedNames: 'Zwój Czerwonego Smoka', exclusionDefaultsVersion: 1 }; });
+      await p.waitForFunction(() => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Zwój zbiega'));
+      assert.equal(await f.group('Zwój zbiega').locator('.merge-note').getAttribute('data-mergeable'), 'true', 'Intentional removal from Stos+ exclusions is respected');
+      await p.evaluate(() => { saved['stos-plus:global:v1'] = { excludedNames: 'Zwój Czerwonego Smoka\nSTRZAŁY', exclusionDefaultsVersion: 1 }; });
+      await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Strzały'));
+      assert(await p.evaluate(() => test.writes.every(key => key === 'depo-plus:global:v1')), 'Finder never changes Stos+ settings');
+      await p.evaluate(() => { __gogatkiDepoPlus.destroy(); test.install(); });
+      assert(await f.host.getByLabel('Tylko do połączenia', { exact: true }).isChecked(), 'Merge-only filter survives restart');
+      await f.scan();
+      assert.equal(await f.group('Strzały').count(), 0);
+      checks += 27; await f.done();
+    }
+    console.log('Depo+: ' + checks + ' checks passed (NI/SI, cross-tab duplicates, exact variants, capacities/full stacks, merge compatibility, Stos+ exclusions, live changes, filtering, parser semantics, dock, cleanup; no game requests).');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-// Depo+ 1.0.0 — duplicate finder; inventory reads only.
+// Depo+ 1.1.0 — duplicate finder with stack compatibility; inventory reads only.
 GogatkiRuntime.register({
   id: 'depo-plus', name: 'Depo+', description: 'Wyszukiwanie powtarzających się przedmiotów w depozycie.',
   start() {
@@ -7,9 +7,9 @@ GogatkiRuntime.register({
     if (w.top !== w.self || w.__gogatkiDepoPlus) return;
     let saved;
     try { saved = GM_getValue(KEY, {}); } catch { saved = {}; }
-    const state = { right: 20, top: 180, collapsed: true, exact: false };
+    const state = { right: 20, top: 180, collapsed: true, exact: false, onlyMergeable: false };
     for (const key of ['right', 'top']) if (Number.isFinite(saved?.[key])) state[key] = saved[key];
-    for (const key of ['collapsed', 'exact']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
+    for (const key of ['collapsed', 'exact', 'onlyMergeable']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
     const cache = new Map(), hooks = [];
     let disposed = false, profile = null, engine = null, scanned = false, timer = null, refreshTimer = null, signature = '';
     const identity = () => w.location.hostname + ':' + (w.Engine?.hero?.d?.id || w.hero?.id || '');
@@ -28,13 +28,14 @@ GogatkiRuntime.register({
       input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
       input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
       .scan{width:100%}p{margin:6px 0;color:#b1c0cb;font-size:11px;overflow-wrap:anywhere}.results{max-height:330px;overflow:auto}.results:empty{display:none}
-      details{border-top:1px solid #66829855;padding:5px 0}summary{cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none}summary::marker{content:''}.item-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;color:#12c9bd}.item-icon img{width:32px;height:32px;object-fit:contain}.item-name{flex:1;min-width:0;overflow-wrap:anywhere}.count{color:#12c9bd;white-space:nowrap}ul{padding:0 0 0 20px;margin:5px 0;color:#b1c0cb;font-size:11px}li{margin:4px 0}
+      details{border-top:1px solid #66829855;padding:5px 0}summary{cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none}summary::marker{content:''}.item-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;color:#12c9bd}.item-icon img{width:32px;height:32px;object-fit:contain}.item-info{flex:1;min-width:0;overflow-wrap:anywhere}.item-name,.merge-note{display:block}.merge-note{font-size:11px;color:#b1c0cb}.merge-note[data-mergeable=true]{color:#12c9bd}.count{color:#12c9bd;white-space:nowrap}ul{padding:0 0 0 20px;margin:5px 0;color:#b1c0cb;font-size:11px}li{margin:4px 0}
       main,.results{scrollbar-width:thin;scrollbar-color:#668298 #171b20}::-webkit-scrollbar{width:7px}::-webkit-scrollbar-track{background:#171b20}::-webkit-scrollbar-thumb{background:#668298;border:2px solid #171b20;border-radius:4px}
       .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
     </style><section class="panel"><header><strong>Depo+</strong><button class="gear" type="button" title="LPM: rozwiń · PPM: zwiń" aria-label="Depo+ — rozwiń lub zwiń">${icon}</button></header>
-      <main><button class="scan" type="button">Szukaj duplikatów</button><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">Wyniki obejmują dane udostępnione przez grę. Jeśli brakuje zakładki, otwórz ją i wyszukaj ponownie.</p><div class="results"></div></main></section>`;
+      <main><button class="scan" type="button">Szukaj duplikatów</button><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><label><input class="mergeable" type="checkbox"> Tylko do połączenia</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">Wyniki obejmują dane udostępnione przez grę. Jeśli brakuje zakładki, otwórz ją i wyszukaj ponownie.</p><div class="results"></div></main></section>`;
     const status = root.querySelector('.status'), results = root.querySelector('.results'), scanButton = root.querySelector('.scan');
     const exact = root.querySelector('.exact'), search = root.querySelector('input[type=search]'); exact.checked = state.exact;
+    const mergeable = root.querySelector('.mergeable'); mergeable.checked = state.onlyMergeable;
     function save() { try { GM_setValue(KEY, { ...state }); } catch { status.textContent = 'Nie udało się zapisać ustawień.'; } }
     function statsOf(item) {
       if (typeof item.stat !== 'string') return { ...(item._cachedStats || {}) };
@@ -109,7 +110,15 @@ GogatkiRuntime.register({
       }
       owner[key] = wrapper; hooks.push({ owner, key, original, wrapper });
     }
-    function groups(items) {
+    function exclusions() {
+      let saved;
+      try { saved = GM_getValue('stos-plus:global:v1', null); } catch {}
+      let text = typeof saved?.excludedNames === 'string' ? saved.excludedNames : 'Zwój Czerwonego Smoka\nZwój zbiega';
+      // Mirror Stos+ 1.1.1's one-time addition even when that addon is disabled.
+      if (typeof saved?.excludedNames === 'string' && saved.exclusionDefaultsVersion !== 1) text += '\nZwój zbiega';
+      return [...new Set(text.split(/\r?\n/).map(nameKey).filter(Boolean))].sort();
+    }
+    function groups(items, excluded) {
       const map = new Map();
       for (const item of items) {
         const name = nameKey(item.name); if (!name) continue;
@@ -117,24 +126,46 @@ GogatkiRuntime.register({
         const properties = Object.keys(stats).filter(key => key !== 'amount' && key !== 'ammo').sort().map(key => key + '=' + String(stats[key])).join(';');
         const key = base + (state.exact ? '|' + (item.tpl ?? '') + '|' + properties : '');
         const rawAmount = Number(stats.amount ?? stats.ammo ?? 1), amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 1;
+        const field = stats.amount !== undefined ? 'amount' : stats.ammo !== undefined ? 'ammo' : '';
+        const capacity = Number(stats.capacity), knownCapacity = Number.isFinite(capacity) && capacity > 0;
+        const stack = !!field && Number.isFinite(rawAmount) && rawAmount > 0 && (!knownCapacity || capacity > 1);
+        const full = stack && knownCapacity && amount >= capacity, blocked = excluded.has(name);
+        const rest = typeof item.stat === 'string' ? item.stat.split(';').filter(part => part && !/^(amount|ammo)=/.test(part)).sort().join(';') : properties;
+        const compatibleKey = `${item.tpl ?? item.name}|${field}|${rest}`;
         const valid = value => value !== null && value !== undefined && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0;
         const x = valid(item.x) ? Number(item.x) : null, y = valid(item.y) ? Number(item.y) : null;
         // The game's global depot x uses 14 columns per tab (also used by Maddonz's Depo adapter).
         const position = { id: item.id, amount, tab: x === null ? null : Math.floor(x / 14) + 1, x: x === null ? null : x % 14 + 1, y: y === null ? null : y + 1,
-          upgrade: Number(stats.enhancement_upgrade_lvl) || 0, bound: !!(stats.soulbound || stats.permbound || stats.binds || stats.bind) };
+          upgrade: Number(stats.enhancement_upgrade_lvl) || 0, bound: !!(stats.soulbound || stats.permbound || stats.binds || stats.bind),
+          stack, capacity: knownCapacity ? capacity : null, full, blocked, compatibleKey, canMerge: false };
         if (!map.has(key)) map.set(key, { key, name: String(item.name), icon: item.icon, positions: [], total: 0 });
         const group = map.get(key); group.positions.push(position); group.total += amount;
       }
-      return [...map.values()].filter(group => group.positions.length > 1).sort((a, b) => b.positions.length - a.positions.length || a.name.localeCompare(b.name, 'pl'));
+      const duplicates = [...map.values()].filter(group => group.positions.length > 1);
+      for (const group of duplicates) {
+        const compatible = new Map();
+        for (const position of group.positions) {
+          if (!position.stack || position.capacity === null || position.full || position.blocked) continue;
+          if (!compatible.has(position.compatibleKey)) compatible.set(position.compatibleKey, []);
+          compatible.get(position.compatibleKey).push(position);
+        }
+        for (const positions of compatible.values()) if (positions.length > 1) for (const position of positions) position.canMerge = true;
+        group.mergeableCount = group.positions.filter(position => position.canMerge).length;
+        group.fullCount = group.positions.filter(position => position.full).length;
+        group.blocked = group.positions.every(position => position.blocked);
+        group.noStacks = group.positions.every(position => !position.stack);
+        group.unknownCapacity = group.positions.some(position => position.stack && position.capacity === null);
+      }
+      return duplicates.sort((a, b) => b.positions.length - a.positions.length || a.name.localeCompare(b.name, 'pl'));
     }
     function imageURL(raw) {
       if (typeof raw !== 'string' || !raw) return null;
       try { const url = new w.URL(raw, w.CFG?.a_ipath || w.CFG?.ipath || w.location.origin + '/'); return ['http:', 'https:'].includes(url.protocol) || /^data:image\//i.test(raw) ? url.href : null; } catch { return null; }
     }
     function render(items, all) {
-      const query = nameKey(search.value), matches = all.filter(group => nameKey(group.name).includes(query));
+      const query = nameKey(search.value), matches = all.filter(group => nameKey(group.name).includes(query) && (!state.onlyMergeable || group.mergeableCount > 0));
       const tabs = [...new Set(items.filter(item => item.x != null && Number.isFinite(Number(item.x))).map(item => Math.floor(Number(item.x) / 14) + 1))].sort((a, b) => a - b);
-      status.textContent = `Powtarzające się przedmioty: ${all.length}${query ? ' · pasujące: ' + matches.length : ''}. Pozycje w odczycie: ${items.length}. Zakładki: ${tabs.join(', ') || '—'}.`;
+      status.textContent = `Powtarzające się przedmioty: ${all.length} · do połączenia: ${all.filter(group => group.mergeableCount > 0).length}${query || state.onlyMergeable ? ' · pasujące: ' + matches.length : ''}. Pozycje w odczycie: ${items.length}. Zakładki: ${tabs.join(', ') || '—'}.`;
       if (!all.length) status.textContent = `Brak duplikatów w odczytanych danych (${items.length} pozycji). Zakładki: ${tabs.join(', ') || '—'}.`;
       const expanded = new Set([...results.querySelectorAll('details[open]')].map(node => node.dataset.group));
       const scroll = results.scrollTop;
@@ -146,13 +177,19 @@ GogatkiRuntime.register({
         const source = imageURL(group.icon);
         if (source) { const image = doc.createElement('img'); image.src = source; image.alt = ''; image.loading = 'lazy'; visual.append(image); } else visual.innerHTML = icon;
         const name = doc.createElement('span'); name.className = 'item-name'; name.textContent = group.name;
+        const info = doc.createElement('span'); info.className = 'item-info';
+        const note = doc.createElement('span'); note.className = 'merge-note'; note.dataset.mergeable = String(group.mergeableCount > 0);
+        note.textContent = group.mergeableCount ? `Stosy do połączenia: ${group.mergeableCount}` : group.blocked ? 'Wykluczone w Stos+' : group.noStacks ? 'Nie tworzą stosu' : group.unknownCapacity ? 'Brak danych o limicie stosu' : 'Brak dwóch pasujących niepełnych stosów';
+        if (group.fullCount) note.textContent += ` · pełne stosy: ${group.fullCount}`;
+        info.append(name, note);
         const count = doc.createElement('span'); count.className = 'count'; count.textContent = group.positions.length + ' poz.';
-        summary.append(visual, name, count); details.append(summary);
+        summary.append(visual, info, count); details.append(summary);
         const list = doc.createElement('ul');
         const total = doc.createElement('li'); total.textContent = `Łącznie: ${group.total} szt. w ${group.positions.length} pozycjach.`; list.append(total);
         for (const position of group.positions.sort((a, b) => (a.tab ?? Infinity) - (b.tab ?? Infinity) || (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0))) {
           const line = doc.createElement('li');
-          line.textContent = (position.tab && position.y ? `Zakładka ${position.tab} · pole ${position.x}, ${position.y}` : 'Pozycja niedostępna') + ` · ${position.amount} szt.` + (position.upgrade ? ` · +${position.upgrade}` : '') + (position.bound ? ' · związany' : '');
+          line.textContent = (position.tab && position.y ? `Zakładka ${position.tab} · pole ${position.x}, ${position.y}` : 'Pozycja niedostępna') + ` · ${position.amount}${position.stack && position.capacity !== null ? '/' + position.capacity : ''} szt.` + (position.upgrade ? ` · +${position.upgrade}` : '') + (position.bound ? ' · związany' : '') +
+            (position.blocked ? ' · wykluczony w Stos+' : position.full ? ' · pełny stos' : position.canMerge ? ' · można połączyć' : position.stack && position.capacity === null ? ' · nieznany limit stosu' : '');
           list.append(line);
         }
         details.append(list); results.append(details);
@@ -167,8 +204,9 @@ GogatkiRuntime.register({
       if (!scanned) return;
       try {
         const items = depotItems();
-        const next = JSON.stringify([state.exact, search.value, items.map(item => [item.id, item.name, item.tpl, item.stat, item._cachedStats, item.x, item.y, item.icon])]);
-        if (force || next !== signature) { signature = next; render(items, groups(items)); }
+        const excluded = exclusions();
+        const next = JSON.stringify([state.exact, state.onlyMergeable, excluded, search.value, items.map(item => [item.id, item.name, item.tpl, item.stat, item._cachedStats, item.x, item.y, item.icon])]);
+        if (force || next !== signature) { signature = next; render(items, groups(items, new Set(excluded))); }
       } catch (error) { results.replaceChildren(); status.textContent = 'Nie udało się odczytać przedmiotów depozytu.'; console.warn('[Depo+]', error); }
     }
     function place() {
@@ -186,6 +224,7 @@ GogatkiRuntime.register({
     scanButton.addEventListener('click', () => { scanned = true; refresh(true); });
     search.addEventListener('input', () => refresh(true));
     exact.addEventListener('change', () => { state.exact = exact.checked; save(); refresh(true); });
+    mergeable.addEventListener('change', () => { state.onlyMergeable = mergeable.checked; save(); refresh(true); });
     const gear = root.querySelector('.gear');
     gear.addEventListener('click', () => { state.collapsed = !state.collapsed; layout(); save(); });
     gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; layout(); save(); });
