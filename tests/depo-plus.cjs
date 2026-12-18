@@ -93,7 +93,7 @@ async function fixture(browser, mode, options = {}) {
       await f.open(); await f.scan();
       assert.equal(await f.host.locator('details').count(), 3);
       assert.equal(await f.group('Pierścień').locator('.count').textContent(), '3 poz.');
-      assert((await f.group('Mikstura').textContent()).includes('Łącznie: 15 szt. w 2 pozycjach.'));
+      assert((await f.group('Mikstura').textContent()).includes('Łącznie w depo: 15 szt. w 2 pozycjach.'));
       await f.group('Pierścień').locator('summary').click();
       assert((await f.group('Pierścień').textContent()).includes('Zakładka 2 · pole 2, 3'));
       assert((await f.group('Pierścień').textContent()).includes('Zakładka 3 · pole 1, 1 · 1 szt. · +1 · związany'));
@@ -110,7 +110,7 @@ async function fixture(browser, mode, options = {}) {
       assert.equal(await f.group('Pierścień').locator('.count').textContent(), '2 poz.');
       await p.evaluate(() => test.parse({ item: { 3: { del: 1 }, 5: { stat: 'amount=1;capacity=100' } } }));
       await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pierścień'));
-      assert((await f.group('Mikstura').textContent()).includes('Łącznie: 6 szt.'));
+      assert((await f.group('Mikstura').textContent()).includes('Łącznie w depo: 6 szt.'));
       assert.equal(await p.evaluate(() => { try { test.parse({ item: { 4: { del: 1 } } }, 'throw'); return false; } catch (e) { return e.message === 'Native parser failure'; } }), true);
       await p.evaluate(() => test.install()); assert.equal(await f.host.count(), 1);
       await f.host.getByLabel('Tylko identyczne właściwości').check();
@@ -299,6 +299,65 @@ async function fixture(browser, mode, options = {}) {
         checks++; await f.done();
       }
     }
-    console.log('Depo+: ' + checks + ' checks passed (NI/SI, duplicate/merge search, sequential right-click withdrawal, filters, own acknowledgements, rejection/timeout, cancellation, direct merges, Stos+ integration, dock, cleanup).');
+    for (const mode of ['NI', 'SI']) for (const options of [{}, ...(mode === 'NI' ? [{ cacheOnly: true, mutate: true }] : [])]) {
+      const dataset = {}, ids = {}; let id = 100;
+      const pair = (name, depoStat, bagStat, extra = {}) => {
+        const d = ++id, g = ++id; ids[name] = { d, g };
+        dataset[d] = item(d, name, d - 100, depoStat, { cl: 16, tpl: name, ...extra.depot });
+        dataset[g] = item(g, name, g - 100, bagStat, { cl: 16, tpl: name, loc: 'g', st: 0, ...extra.bag });
+      };
+      pair('Pojedynczy', 'amount=10;capacity=100', 'amount=20;capacity=100');
+      pair('Strzały pasujące', 'ammo=3;capacity=10', 'ammo=4;capacity=10');
+      pair('Pełna torba', 'amount=10;capacity=100', 'amount=100;capacity=100');
+      pair('Pełny depo', 'amount=100;capacity=100', 'amount=20;capacity=100');
+      pair('Inne przypisanie', 'amount=10;capacity=100', 'amount=20;capacity=100;permbound');
+      pair('Inny szablon', 'amount=10;capacity=100', 'amount=20;capacity=100', { bag: { tpl: 'inny' } });
+      pair('Inny limit', 'amount=10;capacity=100', 'amount=20;capacity=50');
+      pair('Nieznany limit', 'amount=10', 'amount=20;capacity=100');
+      pair('Nieznany limit torby', 'amount=10;capacity=100', 'amount=20');
+      pair('Założony przedmiot', 'amount=10;capacity=100', 'amount=20;capacity=100', { bag: { st: 5 } });
+      pair('Bez pozycji w torbie', 'amount=10;capacity=100', 'amount=20;capacity=100', { bag: { x: null } });
+      pair('Inne pole ilości', 'amount=10;capacity=100', 'ammo=20;capacity=100');
+      pair('Zwój Czerwonego Smoka', 'amount=10;capacity=100', 'amount=20;capacity=100');
+      pair('Zwój zbiega', 'amount=1;capacity=5', 'amount=2;capacity=5');
+      pair('Zwykły przedmiot', 'rarity=unique;lvl=100', 'rarity=unique;lvl=100');
+      for (let i = 0; i < 2; i++) { const current = ++id; dataset[current] = item(current, 'Tylko w torbie', current - 100, 'amount=10;capacity=100', { loc: 'g', cl: 16 }); }
+      const f = await fixture(browser, mode, { initial: dataset, ...options }), p = f.page;
+      await f.open(); await f.scan();
+      assert.equal(await f.host.locator('details').count(), 2, 'Single depot stacks with a compatible bag stack appear as results');
+      assert.equal(await f.group('Pojedynczy').locator('.count').textContent(), '1 poz.');
+      assert.match(await f.group('Pojedynczy').locator('.merge-note').textContent(), /Stosy do połączenia: 1 · pasujące w torbie: 1/);
+      assert.match(await f.group('Pojedynczy').locator('.bag-summary').textContent(), /W torbie: 20 szt. · stosy: 1/);
+      assert.match(await f.group('Pojedynczy').locator('.bag-line').textContent(), /Torba · 20\/100 szt. · pasuje do połączenia z depo/);
+      assert.match(await f.group('Pojedynczy').textContent(), /Łącznie w depo: 10 szt. w 1 pozycji/);
+      await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
+      assert.equal(await f.host.locator('details').count(), 2, 'Merge-only filter includes depot-to-bag matches');
+      const expectVisible = async visible => {
+        await p.waitForFunction(value => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pojedynczy') === value, visible);
+      };
+      await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=100;capacity=100' } } }), ids['Pojedynczy'].g); await expectVisible(false);
+      await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=30;capacity=100' } } }), ids['Pojedynczy'].g); await expectVisible(true);
+      await p.evaluate(id => test.parse({ item: { [id]: { st: 5 } } }), ids['Pojedynczy'].g); await expectVisible(false);
+      await p.evaluate(id => test.parse({ item: { [id]: { st: 0 } } }), ids['Pojedynczy'].g); await expectVisible(true);
+      await p.evaluate(id => test.parse({ item: { [id]: { loc: 'c' } } }), ids['Pojedynczy'].g); await expectVisible(false);
+      await p.evaluate(id => test.parse({ item: { [id]: { loc: 'g' } } }), ids['Pojedynczy'].g); await expectVisible(true);
+      await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=30;capacity=100;permbound' } } }), ids['Pojedynczy'].g); await expectVisible(false);
+      await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=30;capacity=100' } } }), ids['Pojedynczy'].g); await expectVisible(true);
+      await p.evaluate(() => { saved['stos-plus:global:v1'] = { excludedNames: 'Zwój Czerwonego Smoka\nZwój zbiega\nPOJEDYNCZY', exclusionDefaultsVersion: 1 }; });
+      await expectVisible(false);
+      checks += 16; await f.done();
+    }
+    for (const mode of ['NI', 'SI']) {
+      const dataset = { 101: item(101, 'Dopasowany', 1, 'amount=10;capacity=100', { cl: 16, tpl: 20 }), 201: item(201, 'Dopasowany', 1, 'amount=20;capacity=100', { cl: 16, tpl: 20, loc: 'g', st: 0 }) };
+      const f = await fixture(browser, mode, { initial: dataset, withdraw: true }), p = f.page;
+      await f.open(); await f.scan(); await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
+      await f.group('Dopasowany').locator('summary').click({ button: 'right' });
+      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 1/1.');
+      assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=101'], 'Bag matches are never included in the depot withdrawal queue');
+      assert.equal(await p.evaluate(() => test.items[201].loc), 'g');
+      assert.equal(await f.host.locator('details').count(), 0, 'Bag-only duplicates disappear from the depot finder');
+      checks += 3; await f.done();
+    }
+    console.log('Depo+: ' + checks + ' checks passed (NI/SI, depot-to-bag matching, worn/full/excluded rejection, cache and live bag changes, merge search, sequential withdrawal, confirmations, cancellation, Stos+ integration, dock, cleanup).');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

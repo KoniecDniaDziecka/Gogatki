@@ -1,4 +1,4 @@
-// Depo+ 1.2.0 — duplicate finder with sequential withdrawal on explicit request.
+// Depo+ 1.3.0 — duplicate finder with bag matching and sequential withdrawal.
 GogatkiRuntime.register({
   id: 'depo-plus', name: 'Depo+', description: 'Duplikaty w depozycie i wyjmowanie grup do torby.',
   start() {
@@ -103,10 +103,10 @@ GogatkiRuntime.register({
           for (const [id, patch] of updates || []) {
             if (!patch || typeof patch !== 'object') continue;
             const numeric = Number(patch.id ?? id); if (!Number.isSafeInteger(numeric) || numeric <= 0) continue;
-            if (patch.del || (patch.loc && patch.loc !== 'd')) cache.delete(numeric);
+            if (patch.del || (patch.loc && !['d', 'g'].includes(patch.loc))) cache.delete(numeric);
             else {
               const next = { ...cache.get(numeric), ...readItem(patch, numeric), ...patch, id: numeric };
-              if (next.loc === 'd') cache.set(numeric, next);
+              if (next.loc === 'd' || next.loc === 'g') cache.set(numeric, next);
             }
           }
           if (updates || packet?.depo !== undefined) schedule();
@@ -124,9 +124,9 @@ GogatkiRuntime.register({
       if (typeof saved?.excludedNames === 'string' && saved.exclusionDefaultsVersion !== 1) text += '\nZwój zbiega';
       return [...new Set(text.split(/\r?\n/).map(nameKey).filter(Boolean))].sort();
     }
-    function groups(items, excluded) {
+    function groups(items, excluded, inventory = bagItems() || []) {
       const map = new Map();
-      for (const item of items) {
+      for (const item of [...items, ...inventory]) {
         const name = nameKey(item.name); if (!name) continue;
         const stats = statsOf(item), base = name + '|' + (item.cl ?? '');
         const properties = Object.keys(stats).filter(key => key !== 'amount' && key !== 'ammo').sort().map(key => key + '=' + String(stats[key])).join(';');
@@ -144,25 +144,31 @@ GogatkiRuntime.register({
         const position = { id: item.id, amount, tab: x === null ? null : Math.floor(x / 14) + 1, x: x === null ? null : x % 14 + 1, y: y === null ? null : y + 1,
           upgrade: Number(stats.enhancement_upgrade_lvl) || 0, bound: !!(stats.soulbound || stats.permbound || stats.binds || stats.bind),
           stack, capacity: knownCapacity ? capacity : null, full, blocked, compatibleKey, canMerge: false };
-        if (!map.has(key)) map.set(key, { key, name: String(item.name), icon: item.icon, positions: [], total: 0 });
-        const group = map.get(key); group.positions.push(position); group.total += amount;
+        if (!map.has(key)) map.set(key, { key, name: String(item.name), icon: item.icon, positions: [], bagPositions: [], total: 0, bagTotal: 0 });
+        const group = map.get(key);
+        if (item.loc === 'd') { group.positions.push(position); group.total += amount; }
+        else if (position.stack) { group.bagPositions.push(position); group.bagTotal += amount; }
       }
-      const duplicates = [...map.values()].filter(group => group.positions.length > 1);
+      const duplicates = [...map.values()].filter(group => group.positions.length > 0);
       for (const group of duplicates) {
         const compatible = new Map();
-        for (const position of group.positions) {
+        for (const position of [...group.positions, ...group.bagPositions]) {
           if (!position.stack || position.capacity === null || position.full || position.blocked) continue;
           if (!compatible.has(position.compatibleKey)) compatible.set(position.compatibleKey, []);
           compatible.get(position.compatibleKey).push(position);
         }
-        for (const positions of compatible.values()) if (positions.length > 1) for (const position of positions) position.canMerge = true;
+        // A bag-only pair must never create a depot withdrawal candidate.
+        const depotIds = new Set(group.positions.map(position => position.id));
+        for (const positions of compatible.values()) if (positions.length > 1 && positions.some(position => depotIds.has(position.id))) for (const position of positions) position.canMerge = true;
         group.mergeableCount = group.positions.filter(position => position.canMerge).length;
+        group.bagMergeableCount = group.bagPositions.filter(position => position.canMerge).length;
+        group.bagFullCount = group.bagPositions.filter(position => position.full).length;
         group.fullCount = group.positions.filter(position => position.full).length;
         group.blocked = group.positions.every(position => position.blocked);
         group.noStacks = group.positions.every(position => !position.stack);
         group.unknownCapacity = group.positions.some(position => position.stack && position.capacity === null);
       }
-      return duplicates.sort((a, b) => b.positions.length - a.positions.length || a.name.localeCompare(b.name, 'pl'));
+      return duplicates.filter(group => group.positions.length > 1 || group.mergeableCount > 0).sort((a, b) => b.positions.length - a.positions.length || a.name.localeCompare(b.name, 'pl'));
     }
     function groupKey(item, exactMode) {
       const stats = statsOf(item);
@@ -175,11 +181,18 @@ GogatkiRuntime.register({
       const rest = typeof item.stat === 'string' ? item.stat.split(';').filter(part => part && !/^(amount|ammo)=/.test(part)).sort().join(';') : Object.keys(stats).filter(key => key !== 'amount' && key !== 'ammo').sort().map(key => key + '=' + String(stats[key])).join(';');
       return `${item.tpl ?? item.name}|${field}|${rest}`;
     }
-    function bagTotal(item) {
+    function bagItems(requireComplete = false) {
       let items = null;
       try { items = collection(w.Engine?.items?.fetchLocationItems?.('g'), 'g'); } catch {}
       if (!items) try { items = collection(w.Engine?.items?.test?.()?.items, 'g'); } catch {}
       if (!items) items = collection(w.g?.item, 'g');
+      if (!items && requireComplete) return null;
+      if (!items) items = [...cache.values()].map(item => readItem(item, item.id)).filter(item => item?.loc === 'g' && !item.del);
+      const coordinate = value => value !== null && value !== undefined && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0;
+      return items.filter(item => !Number(item.st || 0) && coordinate(item.x) && coordinate(item.y));
+    }
+    function bagTotal(item) {
+      const items = bagItems(true);
       return items ? items.filter(candidate => stackKey(candidate) === stackKey(item)).reduce((sum, candidate) => sum + itemAmount(candidate), 0) : null;
     }
     function sayOperation(message) { operation.textContent = message; operation.hidden = !message; }
@@ -277,11 +290,11 @@ GogatkiRuntime.register({
       if (typeof raw !== 'string' || !raw) return null;
       try { const url = new w.URL(raw, w.CFG?.a_ipath || w.CFG?.ipath || w.location.origin + '/'); return ['http:', 'https:'].includes(url.protocol) || /^data:image\//i.test(raw) ? url.href : null; } catch { return null; }
     }
-    function render(items, all) {
+    function render(items, all, inventory) {
       const query = nameKey(search.value), matches = all.filter(group => nameKey(group.name).includes(query) && (!state.onlyMergeable || group.mergeableCount > 0));
       const tabs = [...new Set(items.filter(item => item.x != null && Number.isFinite(Number(item.x))).map(item => Math.floor(Number(item.x) / 14) + 1))].sort((a, b) => a - b);
-      status.textContent = `Powtarzające się przedmioty: ${all.length} · do połączenia: ${all.filter(group => group.mergeableCount > 0).length}${query || state.onlyMergeable ? ' · pasujące: ' + matches.length : ''}. Pozycje w odczycie: ${items.length}. Zakładki: ${tabs.join(', ') || '—'}.`;
-      if (!all.length) status.textContent = `Brak duplikatów w odczytanych danych (${items.length} pozycji). Zakładki: ${tabs.join(', ') || '—'}.`;
+      status.textContent = `Przedmioty na liście: ${all.length} · do połączenia: ${all.filter(group => group.mergeableCount > 0).length}${query || state.onlyMergeable ? ' · pasujące: ' + matches.length : ''}. Depo: ${items.length} poz. · torba: ${inventory.length} poz. Zakładki: ${tabs.join(', ') || '—'}.`;
+      if (!all.length) status.textContent = `Brak duplikatów w depo ani pasujących stosów w torbie. Depo: ${items.length} poz. · torba: ${inventory.length} poz. Zakładki: ${tabs.join(', ') || '—'}.`;
       const expanded = new Set([...results.querySelectorAll('details[open]')].map(node => node.dataset.group));
       const scroll = results.scrollTop;
       results.replaceChildren();
@@ -299,17 +312,28 @@ GogatkiRuntime.register({
         const info = doc.createElement('span'); info.className = 'item-info';
         const note = doc.createElement('span'); note.className = 'merge-note'; note.dataset.mergeable = String(group.mergeableCount > 0);
         note.textContent = group.mergeableCount ? `Stosy do połączenia: ${group.mergeableCount}` : group.blocked ? 'Wykluczone w Stos+' : group.noStacks ? 'Nie tworzą stosu' : group.unknownCapacity ? 'Brak danych o limicie stosu' : 'Brak dwóch pasujących niepełnych stosów';
+        if (group.bagMergeableCount) note.textContent += ` · pasujące w torbie: ${group.bagMergeableCount}`;
         if (group.fullCount) note.textContent += ` · pełne stosy: ${group.fullCount}`;
+        if (group.bagFullCount) note.textContent += ` · pełne w torbie: ${group.bagFullCount}`;
         info.append(name, note);
         const count = doc.createElement('span'); count.className = 'count'; count.textContent = group.positions.length + ' poz.';
         summary.append(visual, info, count); details.append(summary);
         const list = doc.createElement('ul');
-        const total = doc.createElement('li'); total.textContent = `Łącznie: ${group.total} szt. w ${group.positions.length} pozycjach.`; list.append(total);
+        const total = doc.createElement('li'); total.textContent = `Łącznie w depo: ${group.total} szt. w ${group.positions.length} ${group.positions.length === 1 ? 'pozycji' : 'pozycjach'}.`; list.append(total);
         for (const position of group.positions.sort((a, b) => (a.tab ?? Infinity) - (b.tab ?? Infinity) || (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0))) {
           const line = doc.createElement('li');
           line.textContent = (position.tab && position.y ? `Zakładka ${position.tab} · pole ${position.x}, ${position.y}` : 'Pozycja niedostępna') + ` · ${position.amount}${position.stack && position.capacity !== null ? '/' + position.capacity : ''} szt.` + (position.upgrade ? ` · +${position.upgrade}` : '') + (position.bound ? ' · związany' : '') +
             (position.blocked ? ' · wykluczony w Stos+' : position.full ? ' · pełny stos' : position.canMerge ? ' · można połączyć' : position.stack && position.capacity === null ? ' · nieznany limit stosu' : '');
           list.append(line);
+        }
+        if (group.bagPositions.length) {
+          const total = doc.createElement('li'); total.className = 'bag-summary'; total.textContent = `W torbie: ${group.bagTotal} szt. · stosy: ${group.bagPositions.length}.`; list.append(total);
+          for (const position of group.bagPositions) {
+            const line = doc.createElement('li'); line.className = 'bag-line';
+            line.textContent = `Torba · ${position.amount}${position.capacity !== null ? '/' + position.capacity : ''} szt.` +
+              (position.bound ? ' · związany' : '') + (position.blocked ? ' · wykluczony w Stos+' : position.full ? ' · pełny stos' : position.canMerge ? ' · pasuje do połączenia z depo' : position.capacity === null ? ' · nieznany limit stosu' : ' · brak pasującego stosu w depo');
+            list.append(line);
+          }
         }
         const take = doc.createElement('button'); take.type = 'button'; take.className = 'take'; take.disabled = !!batch;
         take.textContent = state.onlyMergeable ? 'Wyjmij stosy do połączenia' : 'Wyjmij wszystkie';
@@ -326,10 +350,11 @@ GogatkiRuntime.register({
       if (!open) { if (scanned) { status.textContent = 'Depozyt zamknięty. Otwórz go i wyszukaj ponownie.'; results.replaceChildren(); scanned = false; signature = ''; } return; }
       if (!scanned) return;
       try {
-        const items = depotItems();
+        const items = depotItems(), inventory = bagItems() || [];
         const excluded = exclusions();
-        const next = JSON.stringify([state.exact, state.onlyMergeable, excluded, search.value, items.map(item => [item.id, item.name, item.tpl, item.stat, item._cachedStats, item.x, item.y, item.icon])]);
-        if (force || next !== signature) { signature = next; render(items, groups(items, new Set(excluded))); }
+        const fingerprint = item => [item.id, item.name, item.tpl, item.stat, item._cachedStats, item.x, item.y, item.st, item.icon];
+        const next = JSON.stringify([state.exact, state.onlyMergeable, excluded, search.value, items.map(fingerprint), inventory.map(fingerprint)]);
+        if (force || next !== signature) { signature = next; render(items, groups(items, new Set(excluded), inventory), inventory); }
       } catch (error) { results.replaceChildren(); status.textContent = 'Nie udało się odczytać przedmiotów depozytu.'; console.warn('[Depo+]', error); }
     }
     function place() {
