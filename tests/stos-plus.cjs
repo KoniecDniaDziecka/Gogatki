@@ -64,16 +64,36 @@ const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mik
                 const f=await fixture(browser,mode,{
                     1:item(1,60,'g',{name:scroll}),2:item(2,20,'d',{name:'  zwój   czerwonego smoka  '.normalize('NFD')}),
                     3:item(3,50,'g',{tpl:20}),4:item(4,20,'d',{tpl:20}),
-                    5:item(5,20,'g',{tpl:99,name:'Inna nazwa tego samego szablonu'}),6:item(6,50,'g',{tpl:99,name:scroll})
+                    5:item(5,20,'g',{tpl:99,name:'Inna nazwa tego samego szablonu'}),6:item(6,50,'g',{tpl:99,name:scroll}),
+                    7:item(7,2,'d',{tpl:77,name:'Zwój zbiega',stat:'amount=2;capacity=5;bind=1'}),
+                    8:item(8,1,'g',{tpl:77,name:'Zwój zbiega',stat:'amount=1;capacity=5;bind=1'})
                 }),p=f.page;
                 await f.open();
-                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),scroll,'Existing settings gain the default scroll exclusion');
-                await p.evaluate(()=>test.parse({depo:{},item:{2:{loc:'g',x:2,y:0},4:{loc:'g',x:4,y:0}}}));
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),scroll+'\nZwój zbiega','Existing settings gain both default scroll exclusions');
+                await p.evaluate(()=>test.parse({depo:{},item:{2:{loc:'g',x:2,y:0},4:{loc:'g',x:4,y:0},7:{loc:'g',x:7,y:0}}}));
                 await p.waitForFunction(()=>test.requests.length===1&&test.qty(test.items[3])===70);
                 await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
                 await p.waitForFunction(()=>!document.getElementById('gogatki-stos-plus').shadowRoot.querySelector('.merge').disabled);
                 assert.equal(await p.evaluate(()=>test.requests.length),1,'Default exclusion covers automatic and manual merging');
                 assert.deepEqual(await p.evaluate(()=>[1,2,5,6].map(id=>test.qty(test.items[id]))),[60,20,20,50],'Excluded source and target stacks remain untouched, including matching templates with another name');
+                assert.deepEqual(await p.evaluate(()=>[7,8].map(id=>test.qty(test.items[id]))),[2,1],'Flee scrolls stay separate in automatic and manual merging');
+                await f.done();
+            }
+            {
+                const custom='Moja mikstura\nZwój Czerwonego Smoka';
+                const f=await fixture(browser,mode,{1:item(1,2,'g',{name:'Zwój zbiega',stat:'amount=2;capacity=5;bind=1'}),2:item(2,1,'g',{name:'Zwój zbiega',stat:'amount=1;capacity=5;bind=1'})},{saved:{automatic:false,excludedNames:custom}}),p=f.page;
+                await f.open();
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),custom+'\nZwój zbiega','Upgrade adds the new exclusion while retaining custom entries');
+                assert.equal(await p.evaluate(()=>saved.exclusionDefaultsVersion),1,'Migration is persisted once');
+                await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
+                assert.equal(await p.evaluate(()=>test.requests.length),0);
+                await p.evaluate(()=>{window.__gogatkiStosPlus.destroy();test.install();});
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),custom+'\nZwój zbiega','Restart does not duplicate migrated entries');
+                await f.host.locator('[data-exclusions]').fill(custom);
+                await p.evaluate(()=>{window.__gogatkiStosPlus.destroy();test.install();});
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),custom,'A deliberate later removal is respected');
+                await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
+                await p.waitForFunction(()=>test.requests.length===1);
                 await f.done();
             }
             {

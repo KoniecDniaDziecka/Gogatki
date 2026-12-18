@@ -1,4 +1,4 @@
-// Stos+ 1.1.0 — itemMerge (Dark-Sad Panel dodatków 6.2.4).
+// Stos+ 1.1.1 — itemMerge (Dark-Sad Panel dodatków 6.2.4).
 GogatkiRuntime.register({
     id: 'stos-plus',
     name: 'Stos+',
@@ -17,11 +17,18 @@ GogatkiRuntime.register({
     if (typeof page[LEGACY_INSTANCE]?.destroy === 'function') page[LEGACY_INSTANCE].destroy();
     let saved;
     try { saved = GM_getValue(KEY, {}); } catch { saved = {}; }
-    const state = { automatic: true, toast: true, collapsed: true, right: 20, top: 140, excludedNames: 'Zwój Czerwonego Smoka' };
+    const state = { automatic: true, toast: true, collapsed: true, right: 20, top: 140,
+        excludedNames: 'Zwój Czerwonego Smoka\nZwój zbiega', exclusionDefaultsVersion: 1 };
     for (const key of ['automatic', 'toast', 'collapsed']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
     for (const key of ['right', 'top']) if (Number.isFinite(saved?.[key])) state[key] = saved[key];
     if (typeof saved?.excludedNames === 'string') state.excludedNames = saved.excludedNames;
     const normalizeName = value => String(value || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl');
+    // Apply this newly requested exclusion once, retaining the user's other entries.
+    // A later deliberate removal stays removed after restarting the addon.
+    if (typeof saved?.excludedNames === 'string' && saved?.exclusionDefaultsVersion !== 1 &&
+        !state.excludedNames.split(/\r?\n/).some(name => normalizeName(name) === normalizeName('Zwój zbiega'))) {
+        state.excludedNames += (state.excludedNames && !state.excludedNames.endsWith('\n') ? '\n' : '') + 'Zwój zbiega';
+    }
     let excludedNames = new Set(state.excludedNames.split(/\r?\n/).map(normalizeName).filter(Boolean));
     const isExcluded = item => excludedNames.has(normalizeName(item?.name));
     const items = new Map(), deleted = new Set(), queue = new Set(), pending = new Set();
@@ -306,7 +313,9 @@ GogatkiRuntime.register({
     page[INSTANCE] = { destroy };
     page[LEGACY_INSTANCE] = page[INSTANCE];
     page.addEventListener('resize', renderPanel); page.addEventListener('pagehide', destroy);
-    tick(); poll = page.setInterval(tick, 200);
+    tick();
+    if (saved?.exclusionDefaultsVersion !== 1) save();
+    poll = page.setInterval(tick, 200);
 })();
 
     }

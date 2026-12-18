@@ -3,7 +3,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 runtime = (root / 'sources/stos-plus/runtime.js').read_text()
-module = """// Stos+ 1.1.0 — itemMerge (Dark-Sad Panel dodatków 6.2.4).
+module = """// Stos+ 1.1.1 — itemMerge (Dark-Sad Panel dodatków 6.2.4).
 GogatkiRuntime.register({
     id: 'stos-plus',
     name: 'Stos+',
