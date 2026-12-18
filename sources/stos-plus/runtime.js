@@ -11,9 +11,13 @@
     if (typeof page[LEGACY_INSTANCE]?.destroy === 'function') page[LEGACY_INSTANCE].destroy();
     let saved;
     try { saved = GM_getValue(KEY, {}); } catch { saved = {}; }
-    const state = { automatic: true, toast: true, collapsed: true, right: 20, top: 140 };
+    const state = { automatic: true, toast: true, collapsed: true, right: 20, top: 140, excludedNames: 'Zwój Czerwonego Smoka' };
     for (const key of ['automatic', 'toast', 'collapsed']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
     for (const key of ['right', 'top']) if (Number.isFinite(saved?.[key])) state[key] = saved[key];
+    if (typeof saved?.excludedNames === 'string') state.excludedNames = saved.excludedNames;
+    const normalizeName = value => String(value || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl');
+    let excludedNames = new Set(state.excludedNames.split(/\r?\n/).map(normalizeName).filter(Boolean));
+    const isExcluded = item => excludedNames.has(normalizeName(item?.name));
     const items = new Map(), deleted = new Set(), queue = new Set(), pending = new Set();
     let disposed = false, busy = false, epoch = 0, hook = null, host = null, root = null;
     let lastDepoAt = -Infinity, debounce = null, poll = null, toastTimer = null, toastHost = null;
@@ -63,7 +67,7 @@
             Number.isInteger(Number(item.y)) && Number(item.y) >= 0;
     }
     function info(item) {
-        if (!item) return null;
+        if (!item || isExcluded(item)) return null;
         const stats = statsOf(item.stat), field = stats.amount !== undefined ? 'amount' : stats.ammo !== undefined ? 'ammo' : '';
         const amount = Number(stats[field]), capacity = Number(stats.capacity), base = item.tpl ?? item.name;
         if (!field || !base || !Number.isSafeInteger(Number(item.id)) || Number(item.id) <= 0 || !Number.isFinite(amount) || amount <= 0) return null;
@@ -246,9 +250,18 @@
             .gear{display:flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}
             main{padding:8px}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
             input:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
+            .exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
         </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
-        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia działają też przy „Połącz wszystko”.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        const exclusions = root.querySelector('[data-exclusions]');
+        exclusions.value = state.excludedNames;
+        exclusions.addEventListener('input', () => {
+            state.excludedNames = exclusions.value;
+            excludedNames = new Set(state.excludedNames.split(/\r?\n/).map(normalizeName).filter(Boolean));
+            cancel('Lista wykluczeń zapisana.');
+            save();
+        });
         for (const input of root.querySelectorAll('input')) {
             input.checked = state[input.dataset.option];
             input.addEventListener('change', () => {

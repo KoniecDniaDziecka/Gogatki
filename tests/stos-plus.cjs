@@ -11,7 +11,7 @@ async function fixture(browser, mode, initial, options={}) {
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>network.push(r.url()));
     await page.setContent('<style>body{background:#292c31;margin:0}</style>');
     await page.evaluate(({source,dockSource,mode,initial,options})=>{
-        window.unsafeWindow=window;window.saved={automatic:true,toast:false,collapsed:true};
+        window.unsafeWindow=window;window.saved={automatic:true,toast:false,collapsed:true,...options.saved};
         window.GM_getValue=(key,fallback)=>saved;
         window.GM_setValue=(key,value)=>{saved=structuredClone(value);};
         window.test={items:structuredClone(initial),requests:[],calls:0,options};
@@ -59,6 +59,62 @@ const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mik
     const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
     try{
         for(const mode of ['NI','SI']){
+            {
+                const scroll='Zwój Czerwonego Smoka';
+                const f=await fixture(browser,mode,{
+                    1:item(1,60,'g',{name:scroll}),2:item(2,20,'d',{name:'  zwój   czerwonego smoka  '.normalize('NFD')}),
+                    3:item(3,50,'g',{tpl:20}),4:item(4,20,'d',{tpl:20}),
+                    5:item(5,20,'g',{tpl:99,name:'Inna nazwa tego samego szablonu'}),6:item(6,50,'g',{tpl:99,name:scroll})
+                }),p=f.page;
+                await f.open();
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),scroll,'Existing settings gain the default scroll exclusion');
+                await p.evaluate(()=>test.parse({depo:{},item:{2:{loc:'g',x:2,y:0},4:{loc:'g',x:4,y:0}}}));
+                await p.waitForFunction(()=>test.requests.length===1&&test.qty(test.items[3])===70);
+                await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
+                await p.waitForFunction(()=>!document.getElementById('gogatki-stos-plus').shadowRoot.querySelector('.merge').disabled);
+                assert.equal(await p.evaluate(()=>test.requests.length),1,'Default exclusion covers automatic and manual merging');
+                assert.deepEqual(await p.evaluate(()=>[1,2,5,6].map(id=>test.qty(test.items[id]))),[60,20,20,50],'Excluded source and target stacks remain untouched, including matching templates with another name');
+                await f.done();
+            }
+            {
+                const f=await fixture(browser,mode,{
+                    1:item(1,40),2:item(2,30),
+                    3:item(3,20,'g',{stat:'ammo=20;capacity=100;bind=1',tpl:20,name:'Strzały'}),
+                    4:item(4,30,'g',{stat:'ammo=30;capacity=100;bind=1',tpl:20,name:'Strzały'}),
+                    5:item(5,30,'g',{tpl:30,name:'Inny przedmiot'}),6:item(6,20,'g',{tpl:30,name:'Inny przedmiot'})
+                }),p=f.page;
+                await f.open();
+                const names='  MIKSTURA  \n\nstrzały\n';
+                await f.host.locator('[data-exclusions]').fill(names);
+                assert.equal(await p.evaluate(()=>saved.excludedNames),names,'Edited list is saved in userscript settings');
+                await p.evaluate(()=>{window.__gogatkiStosPlus.destroy();test.install();});
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),names,'List survives a new instance');
+                await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
+                await p.waitForFunction(()=>!document.getElementById('gogatki-stos-plus').shadowRoot.querySelector('.merge').disabled);
+                assert.equal(await p.evaluate(()=>test.requests.length),1,'Multiple excluded names also cover ammunition');
+                assert.deepEqual(await p.evaluate(()=>[1,2,3,4].map(id=>test.qty(test.items[id]))),[40,30,20,30]);
+                assert.equal(await p.evaluate(()=>Object.values(test.items).filter(i=>i.tpl===30).reduce((sum,i)=>sum+test.qty(i),0)),50);
+                await f.done();
+            }
+            {
+                const f=await fixture(browser,mode,{1:item(1,40,'g',{name:'Zwój Czerwonego Smoka'}),2:item(2,30,'g',{name:'Zwój Czerwonego Smoka'})}),p=f.page;
+                await f.open();await f.host.locator('[data-exclusions]').fill('');
+                await p.evaluate(()=>{window.__gogatkiStosPlus.destroy();test.install();});
+                assert.equal(await f.host.locator('[data-exclusions]').inputValue(),'','An intentionally empty list stays empty after restart');
+                await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
+                await p.waitForFunction(()=>test.requests.length===1);
+                assert.equal(await p.evaluate(()=>Object.values(test.items).reduce((sum,i)=>sum+test.qty(i),0)),70);
+                await f.done();
+            }
+            {
+                const f=await fixture(browser,mode,{1:item(1,95),2:item(2,50,'d'),3:item(3,80)},{responseDelay:150}),p=f.page;
+                await f.open();await p.evaluate(()=>test.parse({depo:{},item:{2:{loc:'g',x:2,y:0}}}));
+                await p.waitForFunction(()=>test.requests.length===1);
+                await f.host.locator('[data-exclusions]').fill('Mikstura');
+                await p.waitForTimeout(700);
+                assert.equal(await p.evaluate(()=>test.requests.length),1,'Changing exclusions during a batch prevents subsequent moves');
+                await f.done();
+            }
             {
                 const f=await fixture(browser,mode,{1:item(1,60),2:item(2,30,'d'),3:item(3,70),4:item(4,10,'d',{stat:'amount=10;capacity=100;bind=2'}),5:item(5,20,'d',{tpl:99})},{mutate:true}),p=f.page;
                 const call=await p.evaluate(()=>{const owner=window.Engine?.communication||window;return[test.parse({item:structuredClone(test.items)},'kept'),test.nativeThis===owner,test.extra];});
