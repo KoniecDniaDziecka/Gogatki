@@ -217,7 +217,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
   function craftingSnapshot() {
     // Tylko ręczny raport. Szukamy też po instrukcji, gdy gra zmieni klasy
     // panelu; nie zapisujemy tekstów okna, nazw przedmiotów ani ich statystyk.
-    const containers = '.crafting,.crafting-window,.crafting__contents,.c-window,.border-window';
+    const containers = '.crafting,.crafting-window,.crafting__contents,.barter-window,.c-window,.border-window';
     const roots = new Set();
     function add(element) {
       let root = element.closest(containers);
@@ -233,7 +233,7 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
       }
       if (root && root !== document.body && root !== document.documentElement && visible(root)) roots.add(root);
     }
-    for (const element of document.querySelectorAll('.crafting,.crafting-window,.crafting__contents,.ie-item-slot-anim-frame,.ie-item-slot-anim-frame--frame-1,.ie-item-slot-anim-frame--frame-2')) {
+    for (const element of document.querySelectorAll('.crafting,.crafting-window,.crafting__contents,.barter-window,.ie-item-slot-anim-frame,.ie-item-slot-anim-frame--frame-1,.ie-item-slot-anim-frame--frame-2')) {
       if (visible(element)) add(element);
     }
     const walker = document.createTreeWalker(document.body, window.NodeFilter.SHOW_ELEMENT);
@@ -250,10 +250,15 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
     const paint = style => ({ ...styleData(style), ...Object.fromEntries(layoutProperties.map(name => [name, clean(style.getPropertyValue(name))])) });
     return [...roots].filter(root => ![...roots].some(other => other !== root && other.contains(root))).slice(0, 3).map(root => {
       const elements = [root];
+      // Długa lista ofert nie może wyprzeć suwaka z ograniczonego raportu.
+      for (const control of root.querySelectorAll('input[type="range"],[role="slider"],[class*="slider" i],[class*="range" i],.crafting-limit-wrapper,.crafting-limit-wrapper *')) {
+        if (elements.length >= 50) break;
+        if (visible(control) && !elements.includes(control)) elements.push(control);
+      }
       const children = document.createTreeWalker(root, window.NodeFilter.SHOW_ELEMENT);
       let child, count = 0;
       while ((child = children.nextNode()) && count++ < 600 && elements.length < 180) {
-        if (visible(child)) elements.push(child);
+        if (visible(child) && !elements.includes(child)) elements.push(child);
       }
       const nodes = elements.map((node, index) => ({ ...describe(node), index,
         parentIndex: elements.indexOf(node.parentElement), guard: node.getAttribute('data-cp-inline-style'),
@@ -267,9 +272,9 @@ function installCyberpunkNiDiagnostics(window, theme, readValue, runtime) {
       function readRules(list, context) {
         for (const rule of list) {
           if (++rulesVisited > 18000 || matchedRules.length >= 240) return;
-          if (rule.selectorText && /slot|frame|gray-tile|extraction|enhance|info-box|crafting/i.test(rule.selectorText)) {
+          if (rule.selectorText && /slot|frame|gray-tile|extraction|enhance|info-box|crafting|barter|slider|range|handle|knob|amount|track|thumb/i.test(rule.selectorText)) {
             const matches = [];
-            try { elements.forEach((node, index) => { if (node.matches(rule.selectorText.replace(/::(?:before|after)\b/g, ''))) matches.push(index); }); } catch {}
+            try { elements.forEach((node, index) => { if (node.matches(rule.selectorText.replace(/::(?:before|after|-webkit-slider-thumb|-webkit-slider-runnable-track|-moz-range-thumb|-moz-range-track|-moz-range-progress)\b/g, ''))) matches.push(index); }); } catch {}
             if (matches.length) matchedRules.push({ selector: rule.selectorText, context, matches,
               declarations: Object.fromEntries([...rule.style].map(name => [name, { value: clean(rule.style.getPropertyValue(name)), priority: rule.style.getPropertyPriority(name) }])) });
           } else if (rule.cssRules) readRules(rule.cssRules, [...context, rule.name || rule.conditionText || rule.constructor.name]);
