@@ -1,16 +1,18 @@
-// Depo+ 1.3.1 — duplicate finder with bag matching and sequential withdrawal.
+// Depo+ 1.4.0 — duplicates, withdrawal and confirmed NI depot organization.
 GogatkiRuntime.register({
-  id: 'depo-plus', name: 'Depo+', description: 'Duplikaty w depozycie i wyjmowanie grup do torby.',
+  id: 'depo-plus', name: 'Depo+', description: 'Duplikaty, sortowanie i przenoszenie przedmiotów w depozycie.',
   start() {
     'use strict';
     const w = unsafeWindow, doc = w.document, KEY = 'depo-plus:global:v1';
     if (w.top !== w.self || w.__gogatkiDepoPlus) return;
     let saved;
     try { saved = GM_getValue(KEY, {}); } catch { saved = {}; }
-    const state = { right: 20, top: 180, collapsed: true, exact: false, onlyMergeable: false };
+    const state = { right: 20, top: 180, collapsed: true, exact: false, onlyMergeable: false, sortBy: 'type' };
     for (const key of ['right', 'top']) if (Number.isFinite(saved?.[key])) state[key] = saved[key];
     for (const key of ['collapsed', 'exact', 'onlyMergeable']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
-    const cache = new Map(), hooks = [];
+    if (['type', 'name', 'level', 'rarity'].includes(saved?.sortBy)) state.sortBy = saved.sortBy;
+    const cache = new Map(), hooks = [], knownRanges = new Map();
+    let rangeOwner = null, organizerSignature = '';
     let disposed = false, profile = null, engine = null, scanned = false, timer = null, refreshTimer = null, signature = '';
     let batch = null, transfer = null;
     const identity = () => w.location.hostname + ':' + (w.Engine?.hero?.d?.id || w.hero?.id || '');
@@ -28,16 +30,21 @@ GogatkiRuntime.register({
       main{padding:8px;max-height:calc(100vh - 60px);overflow:auto}label{display:flex;align-items:center;gap:6px;margin:7px 0}.search{display:block}.search input{display:block;width:100%;margin-top:4px;padding:5px;background:#252b31;border:1px solid #668298;border-radius:3px;color:#c7d0d9}
       input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
       input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
+      .organizer summary{color:#12c9bd}.organizer label{display:grid;gap:4px}.organizer select,.organizer input{min-width:0;width:100%;padding:4px;border:1px solid #668298;border-radius:3px;background:#252b31;color:#c7d0d9}.destination{display:grid;grid-template-columns:1fr 1fr;gap:6px}.organizer button{width:100%;margin:3px 0}.organizer-info{color:#12c9bd}.organizer-info[data-warning=true]{color:#ffdc75}
       .actions{display:flex;gap:5px}.scan{flex:1}.take{margin:5px 0}.operation{color:#12c9bd}p{margin:6px 0;color:#b1c0cb;font-size:11px;overflow-wrap:anywhere}.results{max-height:330px;overflow:auto}.results:empty{display:none}
       details{border-top:1px solid #66829855;padding:5px 0}summary{cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none}summary::marker{content:''}.item-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;color:#12c9bd}.item-icon img{width:32px;height:32px;object-fit:contain}.item-info{flex:1;min-width:0;overflow-wrap:anywhere}.item-name,.merge-note{display:block}.merge-note{font-size:11px;color:#b1c0cb}.merge-note[data-mergeable=true]{color:#12c9bd}.count{color:#12c9bd;white-space:nowrap}ul{padding:0 0 0 20px;margin:5px 0;color:#b1c0cb;font-size:11px}li{margin:4px 0}
       main,.results{scrollbar-width:thin;scrollbar-color:#668298 #171b20}::-webkit-scrollbar{width:7px}::-webkit-scrollbar-track{background:#171b20}::-webkit-scrollbar-thumb{background:#668298;border:2px solid #171b20;border-radius:4px}
       .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
     </style><section class="panel"><header><strong>Depo+</strong><button class="gear" type="button" title="LPM: rozwiń · PPM: zwiń" aria-label="Depo+ — rozwiń lub zwiń">${icon}</button></header>
-      <main><div class="actions"><button class="scan" type="button">Szukaj duplikatów</button><button class="stop" type="button" hidden>Stop</button></div><p class="operation" role="status" hidden></p><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><label><input class="mergeable" type="checkbox"> Tylko do połączenia</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">PPM na grupie wyjmuje jej przedmioty do torby. Wyniki obejmują dane wczytane przez grę; brakującą zakładkę otwórz i ponów wyszukiwanie.</p><div class="results"></div></main></section>`;
+      <main><div class="actions"><button class="scan" type="button">Szukaj duplikatów</button><button class="stop" type="button" hidden>Stop</button></div><p class="operation" role="status" hidden></p><details class="organizer"><summary>Porządkowanie depozytu</summary><p class="organizer-info" role="status"></p><label>Sortuj według<select class="sort-by"><option value="type">Rodzaj i nazwa</option><option value="name">Nazwa</option><option value="level">Poziom — malejąco</option><option value="rarity">Jakość — od najlepszej</option></select></label><button class="sort-tab" type="button">Sortuj otwartą zakładkę</button><label>Przedmiot do przeniesienia<select class="move-item" aria-label="Przedmiot do przeniesienia"></select></label><p>Cel: aktualnie otwarta zakładka.</p><div class="destination"><label>Kolumna<input class="move-column" type="number" min="1" step="1" value="1"></label><label>Wiersz<input class="move-row" type="number" min="1" step="1" value="1"></label></div><button class="move-item-button" type="button">Przenieś / zamień</button><p>Zajęte pole: zamiana miejsc. Zamiana i sortowanie cykli wymagają jednego wolnego pola w depozycie. Otwórz inną zakładkę, aby udostępnić jej wolne pola.</p></details><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><label><input class="mergeable" type="checkbox"> Tylko do połączenia</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">PPM na grupie wyjmuje jej przedmioty do torby. Wyniki obejmują dane wczytane przez grę; brakującą zakładkę otwórz i ponów wyszukiwanie.</p><div class="results"></div></main></section>`;
     const status = root.querySelector('.status'), results = root.querySelector('.results'), scanButton = root.querySelector('.scan');
     const exact = root.querySelector('.exact'), search = root.querySelector('input[type=search]'); exact.checked = state.exact;
     const mergeable = root.querySelector('.mergeable'); mergeable.checked = state.onlyMergeable;
     const operation = root.querySelector('.operation'), stopButton = root.querySelector('.stop');
+    const organizer = root.querySelector('.organizer'), organizerInfo = root.querySelector('.organizer-info');
+    const sortBy = root.querySelector('.sort-by'), sortButton = root.querySelector('.sort-tab'), moveButton = root.querySelector('.move-item-button');
+    const moveItem = root.querySelector('.move-item'), moveColumn = root.querySelector('.move-column'), moveRow = root.querySelector('.move-row');
+    sortBy.value = state.sortBy;
     function save() { try { GM_setValue(KEY, { ...state }); } catch { status.textContent = 'Nie udało się zapisać ustawień.'; } }
     function statsOf(item) {
       if (typeof item.stat !== 'string') return { ...(item._cachedStats || {}) };
@@ -78,7 +85,7 @@ GogatkiRuntime.register({
     }
     function syncIdentity() {
       const next = identity();
-      if (profile !== next || engine !== w.Engine) { stopBatch('Zmieniono postać lub silnik gry. Wyjmowanie zatrzymane.'); cache.clear(); results.replaceChildren(); scanned = false; signature = ''; profile = next; engine = w.Engine; status.textContent = 'Otwórz depozyt i wyszukaj duplikaty.'; }
+      if (profile !== next || engine !== w.Engine) { stopBatch('Zmieniono postać lub silnik gry. Operacja zatrzymana.'); cache.clear(); knownRanges.clear(); rangeOwner = null; organizerSignature = ''; moveItem.replaceChildren(); results.replaceChildren(); scanned = false; signature = ''; profile = next; engine = w.Engine; status.textContent = 'Otwórz depozyt i wyszukaj duplikaty.'; }
     }
     function schedule() {
       if (disposed || !scanned || refreshTimer !== null) return;
@@ -97,7 +104,7 @@ GogatkiRuntime.register({
         try { if (packet?.item && typeof packet.item === 'object') updates = Object.entries(packet.item).map(([id, item]) => [id, item && { ...item }]); } catch {}
         let result;
         try { result = Reflect.apply(original, this, args); }
-        catch (error) { transfer?.reject(Error('Błąd odczytu odpowiedzi gry. Sprawdź ostatnie wyjęcie.')); throw error; }
+        catch (error) { transfer?.reject(Error('Błąd odczytu odpowiedzi gry. Sprawdź ostatnią operację.')); throw error; }
         if (!disposed) try {
           syncIdentity();
           for (const [id, patch] of updates || []) {
@@ -199,17 +206,18 @@ GogatkiRuntime.register({
     function transferControls() {
       scanButton.disabled = !!batch || !depotOpen(); search.disabled = exact.disabled = mergeable.disabled = !!batch;
       stopButton.hidden = !batch;
+      updateOrganizer();
       for (const button of root.querySelectorAll('.take')) button.disabled = !!batch;
     }
     function stopBatch(message) {
-      if (!batch) return;
+      if (!batch || batch.cancelled) return;
       batch.cancelled = true;
       if (transfer) transfer.reject(Error(message));
       if (batch.delayEnd) batch.delayEnd();
       sayOperation(message);
     }
     function assertBatch(run) {
-      if (disposed || batch !== run || run.cancelled) throw Error('Wyjmowanie zatrzymane.');
+      if (disposed || batch !== run || run.cancelled) throw Error('Operacja zatrzymana.');
       if (identity() !== run.profile || w.Engine !== run.engine) throw Error('Zmieniono postać lub silnik gry.');
       if (!depotOpen()) throw Error('Depozyt został zamknięty.');
       if ((w.Engine?.lock || w.g?.lock)?.check?.('battle')) throw Error('Rozpoczęła się walka.');
@@ -228,6 +236,10 @@ GogatkiRuntime.register({
       const patch = updates?.find(([id, value]) => Number(value?.id ?? id) === entry.item.id)?.[1];
       if (!patch) return;
       const current = readItem(patch, entry.item.id);
+      if (entry.kind === 'move') {
+        if (!patch.del && (patch.x !== undefined || patch.y !== undefined) && current?.loc === 'd' && Number(current.x) === entry.to.x && Number(current.y) === entry.to.y) entry.resolve();
+        return;
+      }
       if (patch.loc === 'g' || !patch.del && current?.loc === 'g') { entry.resolve(); return; }
       // Some responses merge the withdrawn stack directly into an existing bag stack.
       // Require both deletion of the requested depot ID and the matching quantity gain.
@@ -251,6 +263,187 @@ GogatkiRuntime.register({
         run.delayEnd = finish;
       });
     }
+    // Native NI geometry and `depo&move=id&x=x&y=y` are also used by
+    // gswist0/margoaddons/Lepsze depo.user.js (606766f). No guessed grid or bag swaps.
+    const cellKey = ({ x, y }) => x + ':' + y;
+    function coordinate(value) { return value !== null && value !== undefined && value !== '' && Number.isSafeInteger(Number(value)) && Number(value) >= 0; }
+    function nativeRange(depot, visible) {
+      const raw = depot.getDepoOpenTabs().getSlotsDataToFindFirstFreeSlot(visible);
+      if (!raw || !['xStart', 'xEnd', 'yStart', 'yEnd'].every(key => coordinate(raw[key]))) throw Error('Nie udało się odczytać wymiarów zakładki.');
+      const range = Object.fromEntries(['xStart', 'xEnd', 'yStart', 'yEnd'].map(key => [key, Number(raw[key])]));
+      const width = range.xEnd - range.xStart, height = range.yEnd - range.yStart;
+      if (width <= 0 || height <= 0 || width * height > 2000) throw Error('Nieprawidłowe wymiary zakładki.');
+      return { ...range, key: JSON.stringify(range), visible };
+    }
+    function currentRange() {
+      if (!w.Engine) throw Error('Porządkowanie depozytu działa na NI.');
+      if (!depotOpen()) throw Error('Otwórz prywatny depozyt.');
+      const depot = w.Engine.depo;
+      if (typeof depot?.getDepoItemTable !== 'function' || typeof depot?.getVisible !== 'function' || typeof depot?.getDepoOpenTabs !== 'function') throw Error('Gra nie udostępniła jeszcze danych zakładki.');
+      if (rangeOwner !== depot) { knownRanges.clear(); rangeOwner = depot; }
+      const range = nativeRange(depot, depot.getVisible());
+      const label = doc.querySelector('.depo .card.active .number')?.textContent?.trim();
+      const width = range.xEnd - range.xStart;
+      range.label = label || (range.yStart === 0 && range.xStart % width === 0 ? String(range.xStart / width + 1) : 'x:' + range.xStart + ',y:' + range.yStart);
+      knownRanges.set(range.key, range);
+      return range;
+    }
+    function cells(range) {
+      const out = [];
+      for (let y = range.yStart; y < range.yEnd; y++) for (let x = range.xStart; x < range.xEnd; x++) out.push({ x, y });
+      return out;
+    }
+    function inRange(item, range) { return Number(item.x) >= range.xStart && Number(item.x) < range.xEnd && Number(item.y) >= range.yStart && Number(item.y) < range.yEnd; }
+    function usableRanges(active) {
+      const ranges = [active];
+      for (const range of knownRanges.values()) {
+        if (range.key === active.key) continue;
+        try { const fresh = nativeRange(w.Engine.depo, range.visible); if (fresh.key === range.key) ranges.push(fresh); } catch {}
+      }
+      return ranges;
+    }
+    function depotLayout(ranges) {
+      const items = depotItems(), occupied = new Map();
+      for (const item of items) {
+        if (!coordinate(item.x) || !coordinate(item.y)) throw Error('Nieprawidłowe pozycje przedmiotów. Otwórz ponownie depozyt.');
+        const key = cellKey(item);
+        if (occupied.has(key)) throw Error('Kilka przedmiotów zajmuje jedno pole. Uporządkuj je ręcznie.');
+        occupied.set(key, item.id);
+      }
+      const table = w.Engine.depo.getDepoItemTable();
+      if (!table || typeof table !== 'object') throw Error('Niepełne dane depozytu. Otwórz zakładkę ponownie.');
+      const checkCell = point => {
+        const raw = table[point.x]?.[point.y];
+        const ids = raw instanceof w.Map ? [...raw.keys()] : Object.keys(raw || {});
+        const expected = occupied.get(cellKey(point));
+        if (ids.length !== (expected ? 1 : 0) || expected && Number(ids[0]) !== expected) throw Error('Niepełne lub zmienione dane depozytu. Otwórz zakładkę ponownie.');
+      };
+      // Check every loaded item, including a source selected from another tab.
+      for (const item of items) checkCell(item);
+      for (const range of ranges) for (const point of cells(range)) checkCell(point);
+      return items.map(item => ({ ...item, ...(item._cachedStats ? { _cachedStats: { ...item._cachedStats } } : {}), x: Number(item.x), y: Number(item.y) }));
+    }
+    function layoutStamp(items) {
+      return JSON.stringify(items.map(item => [item.id, item.loc, Number(item.x), Number(item.y), item.name, item.tpl, item.cl,
+        Object.entries(statsOf(item)).sort(([a], [b]) => a.localeCompare(b))]).sort((a, b) => a[0] - b[0]));
+    }
+    function planLayout(items, destinations, ranges) {
+      const positions = new Map(items.map(item => [item.id, { x: item.x, y: item.y }]));
+      const occupied = new Map(items.map(item => [cellKey(item), item.id]));
+      const targets = new Set([...destinations.values()].map(cellKey)), steps = [];
+      if (targets.size !== destinations.size) throw Error('Powtórzone pola docelowe.');
+      function add(id, to) {
+        const from = positions.get(id);
+        if (!from || occupied.has(cellKey(to))) throw Error('Pole docelowe nie jest wolne.');
+        steps.push({ id, from: { ...from }, to: { ...to } });
+        occupied.delete(cellKey(from)); occupied.set(cellKey(to), id); positions.set(id, { ...to });
+      }
+      for (let count = 0; count <= destinations.size * 3 + 1; count++) {
+        const pending = [...destinations].filter(([id, to]) => cellKey(positions.get(id) || {}) !== cellKey(to));
+        if (!pending.length) return steps;
+        const ready = pending.find(([, to]) => !occupied.has(cellKey(to)));
+        if (ready) { add(...ready); continue; }
+        const buffer = ranges.flatMap(cells).find(point => !occupied.has(cellKey(point)) && !targets.has(cellKey(point)));
+        if (!buffer) throw Error('Potrzebne jest jedno wolne pole w depozycie. Otwórz zakładkę z wolnym miejscem i spróbuj ponownie.');
+        add(pending[0][0], buffer);
+      }
+      throw Error('Nie udało się zaplanować porządkowania.');
+    }
+    function sortedItems(items) {
+      const compare = new Intl.Collator('pl', { numeric: true, sensitivity: 'base' }).compare;
+      const rarity = { legendary: 5, upgraded: 4, heroic: 3, unique: 2, common: 1 };
+      const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
+      return [...items].sort((a, b) => {
+        const sa = statsOf(a), sb = statsOf(b);
+        const primary = state.sortBy === 'type' ? num(a.cl) - num(b.cl) : state.sortBy === 'level' ? num(sb.lvl) - num(sa.lvl) : state.sortBy === 'rarity' ? (rarity[sb.rarity] || 0) - (rarity[sa.rarity] || 0) : 0;
+        return primary || compare(a.name || '', b.name || '') || num(sb.lvl) - num(sa.lvl) || a.y - b.y || a.x - b.x || a.id - b.id;
+      });
+    }
+    function updateOrganizer() {
+      let range = null, items = [], problem = '';
+      try { range = currentRange(); items = depotItems().filter(item => coordinate(item.x) && coordinate(item.y)); }
+      catch (error) { problem = error.message; }
+      organizerInfo.textContent = problem || `Zakładka ${range.label}: ${range.xEnd - range.xStart} × ${range.yEnd - range.yStart}. Przedmiotów: ${items.filter(item => inRange(item, range)).length}.`;
+      organizerInfo.dataset.warning = String(!!problem);
+      const selected = moveItem.value, next = JSON.stringify([profile, range?.key, [...knownRanges.keys()], items.map(item => [item.id, item.name, item.x, item.y])]);
+      if (next !== organizerSignature) {
+        organizerSignature = next; moveItem.replaceChildren();
+        const list = [...items].sort((a, b) => a.x - b.x || a.y - b.y || a.id - b.id);
+        for (const item of list) {
+          const option = doc.createElement('option'); option.value = String(item.id);
+          const known = [...knownRanges.values()].find(r => inRange(item, r));
+          option.textContent = `${item.name || '#' + item.id} · ${known ? `zakł. ${known.label} · pole ${item.x - known.xStart + 1},${item.y - known.yStart + 1}` : `x:${item.x},y:${item.y}`}${range && inRange(item, range) ? ' · tutaj' : ' · inna zakładka'}`;
+          moveItem.append(option);
+        }
+        if (list.some(item => String(item.id) === selected)) moveItem.value = selected;
+        else if (range) { const first = list.find(item => inRange(item, range)); if (first) moveItem.value = String(first.id); }
+      }
+      if (range) { moveColumn.max = String(range.xEnd - range.xStart); moveRow.max = String(range.yEnd - range.yStart); }
+      for (const input of organizer.querySelectorAll('input,select')) input.disabled = !!batch || !!problem;
+      sortButton.disabled = !!batch || !!problem || !items.some(item => inRange(item, range));
+      moveButton.disabled = !!batch || !!problem || !items.length;
+    }
+    function assertLayout(run) {
+      assertBatch(run);
+      if (w.Engine?.depo !== run.depot || currentRange().key !== run.active.key) throw Error('Zmieniono zakładkę depozytu. Operacja zatrzymana.');
+      if (layoutStamp(depotLayout(run.ranges)) !== layoutStamp(run.expected)) throw Error('Zmieniono przedmioty lub ich pozycje. Operacja zatrzymana.');
+    }
+    function moveDepot(step, run) {
+      assertLayout(run);
+      const item = run.expected.find(item => item.id === step.id);
+      if (!item || cellKey(item) !== cellKey(step.from) || run.expected.some(other => cellKey(other) === cellKey(step.to))) throw Error('Zmieniło się pole źródłowe lub docelowe.');
+      return new Promise((resolve, reject) => {
+        const entry = { kind: 'move', item, to: step.to, timer: null,
+          resolve() { if (transfer !== entry) return; w.clearTimeout(entry.timer); transfer = null; resolve(); },
+          reject(error) { if (transfer !== entry) return; w.clearTimeout(entry.timer); transfer = null; reject(error); } };
+        transfer = entry;
+        entry.timer = w.setTimeout(() => entry.reject(Error('Brak potwierdzenia przeniesienia. Sprawdź pozycję przedmiotu; żądanie nie będzie ponawiane.')), 10000);
+        try { w._g(`depo&move=${step.id}&x=${step.to.x}&y=${step.to.y}`); } catch (error) { entry.reject(error); }
+      });
+    }
+    async function organize(kind) {
+      if (batch || disposed) return;
+      const shownProfile = profile, shownEngine = engine, sourceId = Number(moveItem.value);
+      syncIdentity();
+      if (profile !== shownProfile || engine !== shownEngine) { sayOperation('Zmieniono postać. Wybierz przedmiot ponownie.'); updateOrganizer(); return; }
+      let run = null;
+      try {
+        const active = currentRange(), ranges = usableRanges(active), items = depotLayout(ranges), destinations = new Map();
+        if (kind === 'sort') {
+          const order = sortedItems(items.filter(item => inRange(item, active))), slots = cells(active);
+          if (!order.length) throw Error('Otwarta zakładka jest pusta.');
+          order.forEach((item, index) => destinations.set(item.id, slots[index]));
+        } else {
+          const source = items.find(item => item.id === sourceId);
+          if (!source) throw Error('Wybrany przedmiot nie jest już w depozycie.');
+          if (!moveColumn.reportValidity() || !moveRow.reportValidity()) return;
+          const col = Number(moveColumn.value), row = Number(moveRow.value);
+          if (!Number.isSafeInteger(col) || col < 1 || col > active.xEnd - active.xStart || !Number.isSafeInteger(row) || row < 1 || row > active.yEnd - active.yStart) throw Error('Wskaż pole wewnątrz otwartej zakładki.');
+          const to = { x: active.xStart + col - 1, y: active.yStart + row - 1 };
+          destinations.set(source.id, to);
+          const target = items.find(item => item.id !== source.id && cellKey(item) === cellKey(to));
+          if (target) destinations.set(target.id, { x: source.x, y: source.y });
+        }
+        const steps = planLayout(items, destinations, ranges);
+        if (!steps.length) { sayOperation('Przedmioty są już na właściwych polach.'); return; }
+        run = { kind: 'layout', profile: identity(), engine: w.Engine, depot: w.Engine.depo, active, ranges, expected: items, cancelled: false, delayEnd: null, completed: 0 };
+        batch = run; transferControls();
+        for (const step of steps) {
+          assertLayout(run); sayOperation(`${kind === 'sort' ? 'Sortowanie' : 'Przenoszenie'}: ${run.completed}/${steps.length} ruchów.`);
+          await moveDepot(step, run);
+          run.expected = run.expected.map(item => item.id === step.id ? { ...item, ...step.to } : item); run.completed++;
+          assertLayout(run); refresh(true);
+          if (run.completed < steps.length) await pauseBatch(run);
+        }
+        sayOperation(kind === 'sort' ? `Zakładka posortowana. Ruchów: ${run.completed}.` : 'Przedmioty przeniesione.');
+      } catch (error) {
+        if (!run?.cancelled) sayOperation(`${run ? `Wykonano ${run.completed} ruchów. ` : ''}${error.message}${run?.completed ? ' Część pozycji została już zmieniona; sprawdź układ depozytu.' : ''}`);
+      } finally {
+        if (run && batch === run) batch = null;
+        if (!disposed) { transferControls(); refresh(true); }
+      }
+    }
+
     async function takeGroup(group) {
       if (batch || disposed) return;
       const displayedProfile = profile, displayedEngine = engine;
@@ -346,7 +539,8 @@ GogatkiRuntime.register({
       if (disposed) return;
       syncIdentity(); attachParser();
       const open = depotOpen(); scanButton.disabled = !!batch || !open;
-      if (batch && (!open || (w.Engine?.lock || w.g?.lock)?.check?.('battle'))) stopBatch('Depozyt zamknięty lub rozpoczęła się walka. Wyjmowanie zatrzymane.');
+      updateOrganizer();
+      if (batch && (!open || (w.Engine?.lock || w.g?.lock)?.check?.('battle'))) stopBatch('Depozyt zamknięty lub rozpoczęła się walka. Operacja zatrzymana.');
       if (!open) { if (scanned) { status.textContent = 'Depozyt zamknięty. Otwórz go i wyszukaj ponownie.'; results.replaceChildren(); scanned = false; signature = ''; } return; }
       if (!scanned) return;
       try {
@@ -373,7 +567,11 @@ GogatkiRuntime.register({
     search.addEventListener('input', () => refresh(true));
     exact.addEventListener('change', () => { state.exact = exact.checked; save(); refresh(true); });
     mergeable.addEventListener('change', () => { state.onlyMergeable = mergeable.checked; save(); refresh(true); });
-    stopButton.addEventListener('click', () => stopBatch('Zatrzymano. Wysłane wyjęcie może jeszcze zostać wykonane przez grę.'));
+    stopButton.addEventListener('click', () => stopBatch('Zatrzymano. Wysłana operacja może jeszcze zostać wykonana przez grę.'));
+    sortBy.addEventListener('change', () => { state.sortBy = sortBy.value; save(); });
+    sortButton.addEventListener('click', () => organize('sort'));
+    moveButton.addEventListener('click', () => organize('move'));
+    organizer.addEventListener('toggle', () => { if (organizer.open) updateOrganizer(); place(); });
     const gear = root.querySelector('.gear');
     gear.addEventListener('click', () => { state.collapsed = !state.collapsed; layout(); save(); });
     gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; layout(); save(); });
@@ -383,7 +581,7 @@ GogatkiRuntime.register({
     const endDrag = () => { if (drag) { drag = null; save(); } };
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) header.addEventListener(type, endDrag);
     function destroy(event) {
-      if (disposed || event?.persisted) return; stopBatch('Wyjmowanie zatrzymane.'); disposed = true; w.clearInterval(timer); w.clearTimeout(refreshTimer);
+      if (disposed || event?.persisted) return; stopBatch('Operacja zatrzymana.'); disposed = true; w.clearInterval(timer); w.clearTimeout(refreshTimer);
       for (const hook of hooks.reverse()) if (hook.owner[hook.key] === hook.wrapper) hook.owner[hook.key] = hook.original;
       cache.clear(); host.remove(); w.removeEventListener('resize', layout); w.removeEventListener('pagehide', destroy);
       if (w.__gogatkiDepoPlus?.destroy === destroy) delete w.__gogatkiDepoPlus;

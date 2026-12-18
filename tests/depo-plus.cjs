@@ -78,7 +78,7 @@ async function fixture(browser, mode, options = {}) {
     if (options.cacheOnly) test.parse({ depo: {}, item: structuredClone(test.items) });
   }, { mode, options, initial, source, dockSource, stosSource });
   const host = page.locator('#gogatki-depo-plus');
-  return { page, host, group: name => host.locator('details').filter({ has: page.locator('.item-name').filter({ hasText: new RegExp('^' + name + '$') }) }),
+  return { page, host, group: name => host.locator('.results details').filter({ has: page.locator('.item-name').filter({ hasText: new RegExp('^' + name + '$') }) }),
     async open() { await host.getByRole('button', { name: 'Depo+ — rozwiń lub zwiń' }).click(); },
     async scan() { await host.getByRole('button', { name: 'Szukaj duplikatów', exact: true }).click(); },
     async done() { await page.evaluate(() => dispatchEvent(new Event('pagehide'))); assert.deepEqual(errors, []); assert.deepEqual(requests, []); const sent = await page.evaluate(() => test.gameRequests); if (!options.withdraw) assert.deepEqual(sent, []); else assert(sent.every(query => /^depo&get=\d+$/.test(query) || options.stos && query.startsWith('moveitem&'))); await page.close(); }
@@ -91,7 +91,7 @@ async function fixture(browser, mode, options = {}) {
     for (const mode of ['NI', 'SI']) for (const options of [{}, { map: true, mutate: true }, ...(mode === 'NI' ? [{ cacheOnly: true, mutate: true }] : [])]) {
       const f = await fixture(browser, mode, options), p = f.page;
       await f.open(); await f.scan();
-      assert.equal(await f.host.locator('details').count(), 3);
+      assert.equal(await f.host.locator('.results details').count(), 3);
       assert.equal(await f.group('Pierścień').locator('.count').textContent(), '3 poz.');
       assert((await f.group('Mikstura').textContent()).includes('Łącznie w depo: 15 szt. w 2 pozycjach.'));
       await f.group('Pierścień').locator('summary').click();
@@ -102,11 +102,11 @@ async function fixture(browser, mode, options = {}) {
       assert.equal(await f.group('Pierścień').locator('.count').textContent(), '2 poz.', 'Exact mode distinguishes upgrade/binding, ignoring stat order');
       assert.equal(await f.group('Mikstura').locator('.count').textContent(), '2 poz.', 'Stack quantities do not split identical variants');
       await f.host.getByLabel('Tylko identyczne właściwości').uncheck();
-      await f.host.getByRole('searchbox').fill('MIKSTURA'); assert.equal(await f.host.locator('details').count(), 1);
+      await f.host.getByRole('searchbox').fill('MIKSTURA'); assert.equal(await f.host.locator('.results details').count(), 1);
       await f.host.getByRole('searchbox').fill('');
       const semantics = await p.evaluate(() => { const owner = window.Engine?.communication || window; return [test.parse(JSON.stringify({ item: { 2: { loc: 'g' } } }), 'kept'), test.nativeThis === owner, test.extra, test.inputType]; });
       assert.deepEqual(semantics, [42, true, 'kept', 'string']);
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('details .count').textContent === '2 poz.');
+      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.results details .count').textContent === '2 poz.');
       assert.equal(await f.group('Pierścień').locator('.count').textContent(), '2 poz.');
       await p.evaluate(() => test.parse({ item: { 3: { del: 1 }, 5: { stat: 'amount=1;capacity=100' } } }));
       await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pierścień'));
@@ -116,14 +116,14 @@ async function fixture(browser, mode, options = {}) {
       await f.host.getByLabel('Tylko identyczne właściwości').check();
       await p.evaluate(() => { __gogatkiDepoPlus.destroy(); test.install(); });
       assert.equal(await f.host.getByLabel('Tylko identyczne właściwości').isChecked(), true, 'Global settings survive a restart');
-      assert.equal(await f.host.locator('details').count(), 0, 'Inventory results are never persisted');
+      assert.equal(await f.host.locator('.results details').count(), 0, 'Inventory results are never persisted');
       await f.scan();
       await p.evaluate(() => { (window.Engine?.hero.d || window.hero).id = 101; });
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details').length === 0);
+      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details').length === 0);
       await f.scan();
       await p.evaluate(() => { document.getElementById('depo').style.display = 'none'; if (window.g) g.depo.vis = false; });
       await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.scan').disabled);
-      assert.equal(await f.host.locator('details').count(), 0, 'Closed depot clears stale visible results');
+      assert.equal(await f.host.locator('.results details').count(), 0, 'Closed depot clears stale visible results');
       await p.evaluate(() => { document.getElementById('depo').style.display = ''; document.getElementById('depo').classList.add('depo-clan'); if (window.g) g.depo.vis = true; });
       await p.waitForTimeout(1100);
       assert(await f.host.getByRole('button', { name: 'Szukaj duplikatów' }).isDisabled(), 'Clan depot cannot mix with personal depot');
@@ -136,17 +136,17 @@ async function fixture(browser, mode, options = {}) {
       const tile = p.locator('[data-gogatki-dock-item="gogatki-depo-plus"]'); await tile.waitFor();
       assert.deepEqual(await tile.evaluate(node => [node.offsetWidth, node.offsetHeight]), [28, 28]);
       assert.equal(await tile.locator('svg').count(), 1);
-      await tile.click(); await f.scan(); assert.equal(await f.host.locator('details').count(), 3);
+      await tile.click(); await f.scan(); assert.equal(await f.host.locator('.results details').count(), 3);
       await tile.click(); assert(await p.evaluate(() => __gogatkiTileDock.isDocked(document.getElementById('gogatki-depo-plus'))));
       await p.evaluate(() => test.parse({ item: { 2: { del: 1 }, 3: { del: 1 } } }));
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details').length === 2);
+      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details').length === 2);
       await tile.click();
       await p.setViewportSize({ width: 350, height: 360 });
       await p.waitForFunction(() => { const r = document.getElementById('gogatki-depo-plus').getBoundingClientRect(); return r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; });
       const bounds = await f.host.boundingBox(); assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 350 && bounds.y + bounds.height <= 360);
       // An authoritative empty collection must replace, rather than reuse, old cached data.
       await p.evaluate(() => { test.items = {}; }); await f.scan();
-      assert.equal(await f.host.locator('details').count(), 0);
+      assert.equal(await f.host.locator('.results details').count(), 0);
       checks += 7; await f.done();
     }
     for (const mode of ['NI', 'SI']) {
@@ -183,10 +183,10 @@ async function fixture(browser, mode, options = {}) {
       assert.match(await f.group('Nieznany limit').textContent(), /Brak danych o limicie stosu/);
       assert.match(await f.group('Zwój zbiega').textContent(), /Wykluczone w Stos\+/);
       await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
-      assert.equal(await f.host.locator('details').count(), 3, 'Filter excludes full stacks and nonmergeable duplicate types');
+      assert.equal(await f.host.locator('.results details').count(), 3, 'Filter excludes full stacks and nonmergeable duplicate types');
       await p.evaluate(({ a, b }) => test.parse({ item: { [a]: { stat: 'amount=50;capacity=100' }, [b]: { stat: 'amount=50;capacity=100' } } }), { a: ids['Pełne'][0], b: ids['Pełne'][1] });
       await p.waitForFunction(() => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pełne'));
-      assert.equal(await f.host.locator('details').count(), 4, 'Capacity/quantity updates recalculate merge candidates');
+      assert.equal(await f.host.locator('.results details').count(), 4, 'Capacity/quantity updates recalculate merge candidates');
       await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=100;capacity=100' } } }), ids['Pasujące'][0]);
       await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pasujące'));
       await p.evaluate(() => { saved['stos-plus:global:v1'] = { excludedNames: 'Zwój Czerwonego Smoka', exclusionDefaultsVersion: 1 }; });
@@ -279,7 +279,7 @@ async function fixture(browser, mode, options = {}) {
         const f = await fixture(browser, mode, { withdraw: true }), p = f.page;
         await f.open(); await f.scan();
         await p.evaluate(() => {
-          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
+          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         });
@@ -292,7 +292,7 @@ async function fixture(browser, mode, options = {}) {
         await f.open(); await f.scan();
         await p.evaluate(() => {
           (window.Engine?.hero.d || window.hero).id++;
-          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
+          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         });
         assert.deepEqual(await p.evaluate(() => test.gameRequests), [], 'A stale row from another character cannot initiate withdrawals');
@@ -324,14 +324,14 @@ async function fixture(browser, mode, options = {}) {
       for (let i = 0; i < 2; i++) { const current = ++id; dataset[current] = item(current, 'Tylko w torbie', current - 100, 'amount=10;capacity=100', { loc: 'g', cl: 16 }); }
       const f = await fixture(browser, mode, { initial: dataset, ...options }), p = f.page;
       await f.open(); await f.scan();
-      assert.equal(await f.host.locator('details').count(), 2, 'Single depot stacks with a compatible bag stack appear as results');
+      assert.equal(await f.host.locator('.results details').count(), 2, 'Single depot stacks with a compatible bag stack appear as results');
       assert.equal(await f.group('Pojedynczy').locator('.count').textContent(), '1 poz.');
       assert.match(await f.group('Pojedynczy').locator('.merge-note').textContent(), /Stosy do połączenia: 1 · pasujące w torbie: 1/);
       assert.match(await f.group('Pojedynczy').locator('.bag-summary').textContent(), /W torbie: 20 szt. · stosy: 1/);
       assert.match(await f.group('Pojedynczy').locator('.bag-line').textContent(), /Torba · 20\/100 szt. · pasuje do połączenia z depo/);
       assert.match(await f.group('Pojedynczy').textContent(), /Łącznie w depo: 10 szt. w 1 pozycji/);
       await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
-      assert.equal(await f.host.locator('details').count(), 2, 'Merge-only filter includes depot-to-bag matches');
+      assert.equal(await f.host.locator('.results details').count(), 2, 'Merge-only filter includes depot-to-bag matches');
       const expectVisible = async visible => {
         await p.waitForFunction(value => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pojedynczy') === value, visible);
       };
@@ -355,7 +355,7 @@ async function fixture(browser, mode, options = {}) {
       await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 1/1.');
       assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=101'], 'Bag matches are never included in the depot withdrawal queue');
       assert.equal(await p.evaluate(() => test.items[201].loc), 'g');
-      assert.equal(await f.host.locator('details').count(), 0, 'Bag-only duplicates disappear from the depot finder');
+      assert.equal(await f.host.locator('.results details').count(), 0, 'Bag-only duplicates disappear from the depot finder');
       checks += 3; await f.done();
     }
     console.log('Depo+: ' + checks + ' checks passed (NI/SI, depot-to-bag matching, worn/full/excluded rejection, cache and live bag changes, merge search, sequential withdrawal, confirmations, cancellation, Stos+ integration, dock, cleanup).');
