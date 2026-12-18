@@ -1,4 +1,4 @@
-// Depo+ 1.3.0 — duplicate finder with bag matching and sequential withdrawal.
+// Depo+ 1.3.1 — duplicate finder with bag matching and sequential withdrawal.
 GogatkiRuntime.register({
   id: 'depo-plus', name: 'Depo+', description: 'Duplikaty w depozycie i wyjmowanie grup do torby.',
   start() {
@@ -21,7 +21,7 @@ GogatkiRuntime.register({
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>
       :host{all:initial;font:12px/1.4 Arial,sans-serif;color:#c7d0d9;color-scheme:dark}*{box-sizing:border-box;font:inherit;text-shadow:none}[hidden]{display:none!important}
-      .panel{width:300px;max-width:calc(100vw - 8px);background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
+      .panel{width:242px;max-width:calc(100vw - 8px);background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
       header{display:flex;align-items:center;height:28px;background:#252b31;cursor:move;touch-action:none}strong{flex:1;padding:0 8px;color:#12c9bd;font-weight:bold}
       button{color:#c7d0d9;background:#38566c;border:1px solid #6d879a;border-radius:3px;padding:5px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
       .gear{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}

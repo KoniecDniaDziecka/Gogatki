@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Otchłań — samodzielny (SI/NI)
 // @namespace    gogatki.local.auto-otchlan.standalone
-// @version      1.1.9
+// @version      1.1.10
 // @description  Auto Otchłań wyodrębnione z Gargonem: kolejka, akceptacja, zestawy pod profesje, Auto F i odbiór skrzynek.
 // @author       Gogatki; oryginalny moduł: Gargonem
 // @match        https://*.margonem.pl/*
@@ -31,7 +31,7 @@ function startAutoAbyss(options) {
     'use strict';
     options=options || {};
     const w=unsafeWindow,doc=w.document;
-    const title=options.title || 'Auto Otchłań',version='1.1.9';
+    const title=options.title || 'Auto Otchłań',version='1.1.10';
     if(w.top!==w.self) return;
     if(w.__gogatkiAutoAbyss) {
         if(options.panel && typeof w.__gogatkiAutoAbyss.destroy==='function') w.__gogatkiAutoAbyss.destroy();
@@ -659,13 +659,13 @@ class AbyssCharacterQueue {
         host=doc.createElement('div');host.id='gogatki-auto-otchlan';host.dataset.gogatkiVersion=version;host.style.cssText='all:initial;position:fixed;z-index:2147483000;';root=host.attachShadow({mode:'open'});
         root.innerHTML=`<style>
             :host{font:12px Arial,sans-serif;color:#c7d0d9}*{box-sizing:border-box;font:inherit;text-shadow:none;-webkit-text-stroke:0}[hidden]{display:none!important}
-            section{width:min(280px,100vw);background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif}
+            section{width:min(242px,100vw);background:#171b20;color:#c7d0d9;border:1px solid #668298;border-radius:4px;overflow:hidden;font:12px/1.4 Arial,sans-serif}
             header{height:28px;display:flex;align-items:center;padding:0 6px;gap:6px;background:#252b31;cursor:grab;touch-action:none;user-select:none}strong{color:#12c9bd;font-weight:600;flex:1}
             button,select{color:#c7d0d9;background:#252b31;border:1px solid #668298;border-radius:3px;padding:4px;font:12px Arial,sans-serif;cursor:pointer}button:disabled{opacity:.5;cursor:default}
             button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.control{display:flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;color:#12c9bd;background:none;border:0}
             main{padding:8px;max-height:calc(100vh - 30px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}.switch{display:flex;align-items:center;gap:6px;margin:6px 0}
             input[type=checkbox]{appearance:none;display:inline-grid;place-content:center;width:14px;height:14px;margin:0;border:1px solid #668298;border-radius:3px;background:#171b20}input:checked:after{content:'';width:8px;height:5px;border-left:2px solid #12c9bd;border-bottom:2px solid #12c9bd;transform:rotate(-45deg) translateY(-1px)}
-            .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row span{flex:1}.row select{width:152px;min-width:0}h3{margin:9px 0 5px;color:#12c9bd;font-weight:600}.hint,[data-character]{font-size:11px;color:#b1c0cb}.hint{margin:7px 0}.phase{margin-top:8px;color:#12c9bd}[role=status]{font-size:11px;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:5px;margin-top:8px}.actions button{flex:1;background:#38566c;border-color:#6d879a}.character-list{max-height:210px;overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}.character-row{display:flex;align-items:center;gap:3px;margin:5px 0}.character-row label{display:flex;align-items:center;gap:5px;flex:1;min-width:0}.character-row span{overflow-wrap:anywhere;font-size:11px}.character-row button{display:flex;padding:3px}.character-row input{flex-shrink:0}
+            .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row span{flex:1}.row select{width:132px;max-width:65%;min-width:0}h3{margin:9px 0 5px;color:#12c9bd;font-weight:600}.hint,[data-character]{font-size:11px;color:#b1c0cb}.hint{margin:7px 0}.phase{margin-top:8px;color:#12c9bd}[role=status]{font-size:11px;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:5px;margin-top:8px}.actions button{flex:1;min-width:0;background:#38566c;border-color:#6d879a}.character-list{max-height:210px;overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}.character-row{display:flex;align-items:center;gap:3px;margin:5px 0}.character-row label{display:flex;align-items:center;gap:5px;flex:1;min-width:0}.character-row span{overflow-wrap:anywhere;font-size:11px}.character-row button{display:flex;padding:3px}.character-row input{flex-shrink:0}
             .collapsed{width:28px;height:28px}.collapsed header{height:26px;justify-content:center;padding:0}.collapsed header strong{display:none}.collapsed .control{width:26px;height:26px}
         </style><section class="panel"><header><strong data-title></strong><button class="control" type="button" aria-label="Zwiń lub rozwiń Auto Otchłań">${icon}</button></header><main><div data-character></div><label class="switch"><input type="checkbox" data-enabled>Włącz auto otchłań</label><label class="switch"><input type="checkbox" data-auto-f>Auto F</label><label class="switch"><input type="checkbox" data-auto-collect>Automatycznie odbieraj nagrody</label><h3>Zestawy pod profesje</h3><div data-builds></div><p class="hint">Domyślnie pozostaje aktualny zestaw.</p><div class="phase" data-phase></div><div data-progress></div><div class="actions"><button type="button" data-refresh>Odśwież zestawy</button><button type="button" data-collect>Odbierz skrzynki</button></div><details><summary>Postacie i kolejność</summary><div data-character-queue></div></details><div role="status">Gotowy. Włącz automat, aby zacząć.</div></main></section>`;
         root.querySelector('[data-title]').textContent=title;

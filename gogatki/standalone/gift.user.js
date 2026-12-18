@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gift — samodzielny (SI/NI)
 // @namespace    gogatki.local.gift.standalone
-// @version      1.2.5
+// @version      1.2.6
 // @description  Kalendarz i darmowe pakiety, wybór postaci 25+, automat, powrót i ponawianie przelogowania. PPM na prezencie otwiera opcje.
 // @author       Gogatki
 // @match        https://*.margonem.pl/*
@@ -42,7 +42,7 @@
         if (definition || value?.id !== 'gift' || typeof value.start !== 'function') throw Error('Nieprawidłowy moduł Gift.');
         definition = value;
     }});
-// Gift 1.2.5 — przesuwane okienko odbioru nagrody z zapisem pozycji.
+// Gift 1.2.6 — przesuwane okienko odbioru nagrody z zapisem pozycji.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -346,7 +346,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         return { result, promotionsClaimed };
     }
     const MIN_LEVEL = 25;
-    const GIFT_VERSION = '1.2.5';
+    const GIFT_VERSION = '1.2.6';
     const SWITCH_RETRY_DELAY = 15000;
     const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
     const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
@@ -699,7 +699,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         } catch { /* Keep Gift's cache when browser storage is unavailable. */ }
         const key = char => `${char.world}:${char.id}`;
         const host = document.createElement('div'); host.id = 'gogatki-gift-options'; host.hidden = true;
-        host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;width:296px;max-width:calc(100vw - 12px);display:block';
+        host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;width:242px;max-width:calc(100vw - 12px);display:block';
         const root = host.attachShadow({mode:'open'});
         root.innerHTML = `<style>
             :host([hidden]){display:none!important}*{box-sizing:border-box;text-shadow:none;-webkit-text-stroke:0}
@@ -956,7 +956,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         let busy = false, claiming = false, displayState = '';
         const claimHost = document.createElement('div');
         claimHost.id = 'gogatki-gift-claim'; claimHost.hidden = true;
-        claimHost.style.cssText = 'all:initial;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:212px;max-width:calc(100vw - 24px);z-index:2147483600;display:block';
+        claimHost.style.cssText = 'all:initial;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:242px;max-width:calc(100vw - 24px);z-index:2147483600;display:block';
         const claimRoot = claimHost.attachShadow({mode:'open'});
         claimRoot.innerHTML = `<style>
             :host([hidden]){display:none!important}*{box-sizing:border-box;text-shadow:none;-webkit-text-stroke:0}

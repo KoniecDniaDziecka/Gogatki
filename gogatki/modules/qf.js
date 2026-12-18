@@ -239,7 +239,7 @@ GogatkiRuntime.register({
     root.innerHTML = `<style>
       :host{all:initial;font:12px Arial,sans-serif;color:#c7d0d9;text-shadow:none}
       *{box-sizing:border-box}button,input,textarea{font:inherit;color:inherit;text-shadow:none}
-      .panel{font:12px Arial,sans-serif;color:#c7d0d9;text-shadow:none;background:#171b20;border:1px solid #668298;border-radius:4px;width:250px;overflow:hidden}
+      .panel{font:12px Arial,sans-serif;color:#c7d0d9;text-shadow:none;background:#171b20;border:1px solid #668298;border-radius:4px;width:242px;max-width:100vw;overflow:hidden}
       header{height:26px;background:#252b31;display:flex;align-items:center;gap:6px;padding:0 5px;cursor:move;touch-action:none}
       .title{color:#12c9bd;font-weight:bold;flex:1;white-space:nowrap}button{cursor:pointer;border:1px solid #6d879a;border-radius:3px;background:#38566c;min-height:21px;padding:1px 6px}
       .q-control{width:22px;padding:0;display:grid;place-items:center;color:#74838d;flex-shrink:0;background:#252b31}.q-control.active{color:#12c9bd}.q-control svg{width:18px;height:18px;display:block;flex:none;pointer-events:none}

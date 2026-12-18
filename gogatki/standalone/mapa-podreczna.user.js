@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mapa podręczna+ — samodzielna (NI)
 // @namespace    gogatki.local.mapa-podreczna.standalone
-// @version      1.1.7
+// @version      1.1.8
 // @description  Oznaczenia, filtry, wyszukiwarka i Fog Light w mapie podręcznej NI, bez panelu Gogatków.
 // @author       Gogatki; model danych: Dark-Sad 6.1.5; Fog Light: Maddonz (Barlag)
 // @match        https://*.margonem.pl/*
@@ -36,7 +36,7 @@
     let definition;
     // A private registry keeps the identical module independent of Gogatki's loader.
     const GogatkiRuntime = Object.freeze({ register(value) { definition = value; } });
-// Mapa podręczna+ 1.1.7 — enhancement of the native NI window with Fog Light.
+// Mapa podręczna+ 1.1.8 — enhancement of the native NI window with Fog Light.
 GogatkiRuntime.register({
     id: 'mapa-podreczna',
     name: 'Mapa+',
@@ -1027,7 +1027,7 @@ function createFogLight(PAGE, enabled, deleteNpcs) {
         function mountSettings() {
             const host = document.createElement('div');
             host.id = 'gogatki-mapa-plus-settings'; host.dataset.gogatkiMapUi = ''; host.hidden = !state.drawer;
-            host.style.cssText = 'position:fixed;right:24px;top:160px;width:262px;max-width:calc(100vw - 16px);z-index:2147483000;';
+            host.style.cssText = 'position:fixed;right:24px;top:160px;width:242px;max-width:calc(100vw - 16px);z-index:2147483000;';
             const root = host.attachShadow({ mode: 'open' });
             root.innerHTML = `<style>
                 :host{all:initial;font:12px Arial,sans-serif;color:#c7d0d9}:host([hidden]){display:none!important}*{box-sizing:border-box;font:inherit;text-shadow:none}

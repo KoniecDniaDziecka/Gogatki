@@ -97,7 +97,7 @@ GogatkiRuntime.register({id:"anty-x",name:"Anty X",description:"Filtr ataków Pv
     const gear = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>';
     root.innerHTML = `<style>
         :host{all:initial;color:#c7d0d9;font:12px Arial,sans-serif;--tile:28px}
-        *{box-sizing:border-box} .panel{width:280px;max-width:100vw;background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
+        *{box-sizing:border-box} .panel{width:242px;max-width:100vw;background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
         header{height:var(--tile);display:flex;align-items:center;gap:8px;padding:0 5px;background:#252b31;cursor:move;touch-action:none;user-select:none}
         strong{color:#12c9bd;flex:1}button{font:12px Arial;color:#c7d0d9;background:#38566c;border:1px solid #6d879a;border-radius:3px;cursor:pointer;min-height:23px}
         button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}

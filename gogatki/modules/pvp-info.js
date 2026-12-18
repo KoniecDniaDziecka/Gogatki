@@ -152,7 +152,7 @@ GogatkiRuntime.register({id:"pvp-info",name:"PVP Info",description:"Powiadomieni
     function position() {
         if (window.__gogatkiTileDock?.isDocked(panel)) return;
         // Reserve expanded width so toggling never shifts the right-hand anchor.
-        const width = Math.min(280, win.innerWidth - 8);
+        const width = Math.min(242, win.innerWidth - 8);
         config.right = Math.max(0, Math.min(config.right, Math.max(0, win.innerWidth - width)));
         config.top = Math.max(0, Math.min(config.top, Math.max(0, win.innerHeight - (panel.getBoundingClientRect().height || tileHeight()))));
         panel.style.right = `${config.right}px`; panel.style.top = `${config.top}px`;
@@ -163,7 +163,7 @@ GogatkiRuntime.register({id:"pvp-info",name:"PVP Info",description:"Powiadomieni
         panel.dataset.compact = String(config.compact);
         panel.style.setProperty('--tile-height', `${tileHeight()}px`);
         root.querySelector('b').hidden = config.compact;
-        panel.style.width = config.compact ? `${tileHeight()}px` : '280px';
+        panel.style.width = config.compact ? `${tileHeight()}px` : '242px';
         for (const input of root.querySelectorAll('input')) input.checked = config[input.dataset.key];
         root.querySelector('[data-settings]').setAttribute('aria-expanded', String(!config.compact));
         root.querySelector('[data-settings]').title = config.compact ? 'Rozwiń PVP Info' : 'Zminimalizuj PVP Info';
@@ -172,7 +172,7 @@ GogatkiRuntime.register({id:"pvp-info",name:"PVP Info",description:"Powiadomieni
     }
     function mount() {
         panel = document.createElement('div'); panel.id = 'pvp-clan-notificator';
-        panel.style.cssText = 'position:fixed;z-index:2147483646;width:280px;max-width:calc(100vw - 8px)';
+        panel.style.cssText = 'position:fixed;z-index:2147483646;width:242px;max-width:calc(100vw - 8px)';
         const root = panel.attachShadow({ mode: 'open' });
         root.innerHTML = `<style>
             :host{all:initial;color:#dce6ee;font:12px/1.4 Arial,sans-serif}*{box-sizing:border-box;font:inherit}

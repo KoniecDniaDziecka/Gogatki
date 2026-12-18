@@ -1,4 +1,4 @@
-// Alerty+ 1.2.0 — Level Up Alert, Status Alert, No More Alerts i Forget Me Not (Maddonz, Barlag).
+// Alerty+ 1.2.1 — Level Up Alert, Status Alert, No More Alerts i Forget Me Not (Maddonz, Barlag).
 GogatkiRuntime.register({
   id: 'alerts',
   name: 'Alerty+',
@@ -249,7 +249,7 @@ GogatkiRuntime.register({
       const dialogRoot = reminderDialog.attachShadow({ mode: 'open' });
       dialogRoot.innerHTML = `<style>
         :host{all:initial;color-scheme:dark}*{box-sizing:border-box}
-        section{width:220px;max-width:calc(100vw - 16px);background:rgba(23,27,32,.82);border:1px solid #668298;border-radius:4px;color:#c7d0d9;font:12px/1.4 Arial,sans-serif;overflow:hidden}
+        section{width:242px;max-width:calc(100vw - 16px);background:rgba(23,27,32,.82);border:1px solid #668298;border-radius:4px;color:#c7d0d9;font:12px/1.4 Arial,sans-serif;overflow:hidden}
         header{display:flex;align-items:center;justify-content:space-between;background:rgba(37,43,49,.9);color:#12c9bd;font-weight:bold;padding:2px 5px 2px 7px}p{margin:6px 7px}.actions{display:flex;gap:5px;padding:0 7px 7px}.actions button{flex:1;min-width:0}
         button{font:12px Arial,sans-serif;color:#c7d0d9;background:rgba(56,86,108,.9);border:1px solid #6d879a;border-radius:3px;padding:4px;cursor:pointer}button:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
         .close{display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:3px;border:0;background:transparent;color:#c7d0d9}.close:hover{background:#38566c}.close svg{display:block;width:14px;height:14px;pointer-events:none}
@@ -387,7 +387,7 @@ GogatkiRuntime.register({
       <style>
         :host{all:initial;color-scheme:dark;font:12px Arial,sans-serif;color:#c7d0d9}
         *{box-sizing:border-box} [hidden]{display:none!important}
-        .panel{font:12px Arial,sans-serif;color:#c7d0d9;width:272px;max-width:100vw;background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
+        .panel{font:12px Arial,sans-serif;color:#c7d0d9;width:242px;max-width:100vw;background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
         header{display:flex;align-items:center;justify-content:space-between;height:28px;background:#252b31;cursor:move;touch-action:none;user-select:none}
         .name{padding-left:9px;font-weight:bold;color:#12c9bd}
         button{display:inline-flex;align-items:center;justify-content:center;background:#38566c;border:1px solid #6d879a;border-radius:3px;color:#c7d0d9;font:12px Arial,sans-serif;cursor:pointer;min-height:26px}

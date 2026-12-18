@@ -74,7 +74,7 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
     Object.assign(panel.style, {
         position: 'fixed', top: '20px', left: '20px', zIndex: '10000',
         display: 'flex', flexDirection: 'column', alignItems: 'stretch',
-        gap: '0', maxWidth: '260px', font: '12px/1.3 Arial',
+        gap: '0', width: '242px', maxWidth: '100vw', boxSizing: 'border-box', font: '12px/1.3 Arial',
         background: '#171b20', color: '#c7d0d9', border: '1px solid #668298',
         borderRadius: '4px', boxShadow: '0 4px 16px #0006', overflow: 'hidden',
     });
@@ -124,6 +124,7 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
     function applyCompact() {
         dragged = false;
         panel.dataset.compact = String(compact);
+        panel.style.width = compact ? tileHeight + 'px' : '242px';
         handle.innerHTML = compact ? megaphoneIcon : gripIcon;
         handle.style.width = compact ? '100%' : '18px';
         handle.style.height = compact ? '100%' : '28px';

@@ -241,10 +241,10 @@ GogatkiRuntime.register({id:"wolacz-ide",name:"Wo\u0142acz + id\u0119",descripti
             :root div#e2-caller-panel { position:fixed; z-index:10000; display:flex; align-items:center;
                 gap:4px; padding:4px; min-height:38px; background:#171b20!important; color:#c7d0d9;
                 border:1px solid #668298; border-radius:4px; box-shadow:0 4px 16px #0006;
-                font:12px/1.3 Arial; box-sizing:border-box; max-width:100vw;
+                font:12px/1.3 Arial; box-sizing:border-box; width:242px; max-width:100vw; flex-wrap:wrap;
                 max-height:100vh; overflow:auto; }
             #e2-caller-panel[data-compact="true"] > :not(.e2-handle):not(.e2-ide) { display:none; }
-            #e2-caller-panel[data-compact="true"] { gap:4px; }
+            :root div#e2-caller-panel[data-compact="true"] { gap:4px; width:max-content; }
             #e2-caller-panel * { box-sizing:border-box; }
             :root div#e2-caller-panel button { appearance:none; margin:0; padding:0 8px;
                 border:1px solid #668298; border-radius:4px; background:#252b31;
@@ -260,6 +260,7 @@ GogatkiRuntime.register({id:"wolacz-ide",name:"Wo\u0142acz + id\u0119",descripti
                 width:18px; height:28px; border-radius:3px; background:#252b31;
                 cursor:grab; user-select:none; font:12px/1 Arial;
                 display:flex; align-items:center; justify-content:center; }
+            :root div#e2-caller-panel .e2-call { flex:1; min-width:90px; height:auto; min-height:28px; padding:5px; overflow-wrap:anywhere; }
             :root div#e2-caller-panel .e2-ide { min-width:36px; }
             :root div#e2-caller-panel .e2-auto { display:flex; align-items:center; gap:6px;
                 height:28px; padding:0 4px; color:#b1c0cb!important; cursor:pointer; font:11px/1 Arial; }
@@ -344,6 +345,7 @@ GogatkiRuntime.register({id:"wolacz-ide",name:"Wo\u0142acz + id\u0119",descripti
             });
         });
 
+        quickBtn.className = 'e2-call';
         container.appendChild(quickBtn);
         container.appendChild(autoLabel);
         container.appendChild(btnIde);

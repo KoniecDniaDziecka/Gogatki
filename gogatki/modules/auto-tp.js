@@ -1,4 +1,4 @@
-// Auto TP 1.0.8 — pełne okno lub ikona w docku.
+// Auto TP 1.0.9 — pełne okno lub ikona w docku.
 GogatkiRuntime.register({
   id: 'auto-tp',
   name: 'Auto TP',
@@ -246,7 +246,7 @@ GogatkiRuntime.register({
     node('style', { textContent: `
       :host{all:initial;font:12px Arial,sans-serif;color:#c7d0d9;--tile:28px}
       *{box-sizing:border-box} [hidden]{display:none!important}
-      .panel{width:min(268px,100vw);background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
+      .panel{width:min(242px,100vw);background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
       header{height:calc(var(--tile) - 2px);display:flex;align-items:center;background:#252b31;cursor:move;touch-action:none;gap:6px;padding:0 5px}
       strong{color:#12c9bd;flex:1;font-size:12px;white-space:nowrap}
       button,select,input,textarea{font:12px Arial,sans-serif;color:#c7d0d9;border:1px solid #6d879a;border-radius:3px;background:#252b31;min-width:0}
