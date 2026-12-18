@@ -1,0 +1,208 @@
+// Depo+ 1.0.0 — duplicate finder; inventory reads only.
+GogatkiRuntime.register({
+  id: 'depo-plus', name: 'Depo+', description: 'Wyszukiwanie powtarzających się przedmiotów w depozycie.',
+  start() {
+    'use strict';
+    const w = unsafeWindow, doc = w.document, KEY = 'depo-plus:global:v1';
+    if (w.top !== w.self || w.__gogatkiDepoPlus) return;
+    let saved;
+    try { saved = GM_getValue(KEY, {}); } catch { saved = {}; }
+    const state = { right: 20, top: 180, collapsed: true, exact: false };
+    for (const key of ['right', 'top']) if (Number.isFinite(saved?.[key])) state[key] = saved[key];
+    for (const key of ['collapsed', 'exact']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
+    const cache = new Map(), hooks = [];
+    let disposed = false, profile = null, engine = null, scanned = false, timer = null, refreshTimer = null, signature = '';
+    const identity = () => w.location.hostname + ':' + (w.Engine?.hero?.d?.id || w.hero?.id || '');
+    const nameKey = value => String(value || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl');
+    const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 11h8M3 11v9h9M8 4v7M14 4v5"/><circle cx="16" cy="15" r="4"/><path d="m19 18 3 3"/></svg>';
+    const host = doc.createElement('div'); host.id = 'gogatki-depo-plus';
+    host.style.cssText = 'position:fixed;z-index:2147483000';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<style>
+      :host{all:initial;font:12px/1.4 Arial,sans-serif;color:#c7d0d9;color-scheme:dark}*{box-sizing:border-box;font:inherit;text-shadow:none}[hidden]{display:none!important}
+      .panel{width:300px;max-width:calc(100vw - 8px);background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}
+      header{display:flex;align-items:center;height:28px;background:#252b31;cursor:move;touch-action:none}strong{flex:1;padding:0 8px;color:#12c9bd;font-weight:bold}
+      button{color:#c7d0d9;background:#38566c;border:1px solid #6d879a;border-radius:3px;padding:5px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
+      .gear{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}
+      main{padding:8px;max-height:calc(100vh - 60px);overflow:auto}label{display:flex;align-items:center;gap:6px;margin:7px 0}.search{display:block}.search input{display:block;width:100%;margin-top:4px;padding:5px;background:#252b31;border:1px solid #668298;border-radius:3px;color:#c7d0d9}
+      input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
+      input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
+      .scan{width:100%}p{margin:6px 0;color:#b1c0cb;font-size:11px;overflow-wrap:anywhere}.results{max-height:330px;overflow:auto}.results:empty{display:none}
+      details{border-top:1px solid #66829855;padding:5px 0}summary{cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none}summary::marker{content:''}.item-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;color:#12c9bd}.item-icon img{width:32px;height:32px;object-fit:contain}.item-name{flex:1;min-width:0;overflow-wrap:anywhere}.count{color:#12c9bd;white-space:nowrap}ul{padding:0 0 0 20px;margin:5px 0;color:#b1c0cb;font-size:11px}li{margin:4px 0}
+      main,.results{scrollbar-width:thin;scrollbar-color:#668298 #171b20}::-webkit-scrollbar{width:7px}::-webkit-scrollbar-track{background:#171b20}::-webkit-scrollbar-thumb{background:#668298;border:2px solid #171b20;border-radius:4px}
+      .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
+    </style><section class="panel"><header><strong>Depo+</strong><button class="gear" type="button" title="LPM: rozwiń · PPM: zwiń" aria-label="Depo+ — rozwiń lub zwiń">${icon}</button></header>
+      <main><button class="scan" type="button">Szukaj duplikatów</button><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">Wyniki obejmują dane udostępnione przez grę. Jeśli brakuje zakładki, otwórz ją i wyszukaj ponownie.</p><div class="results"></div></main></section>`;
+    const status = root.querySelector('.status'), results = root.querySelector('.results'), scanButton = root.querySelector('.scan');
+    const exact = root.querySelector('.exact'), search = root.querySelector('input[type=search]'); exact.checked = state.exact;
+    function save() { try { GM_setValue(KEY, { ...state }); } catch { status.textContent = 'Nie udało się zapisać ustawień.'; } }
+    function statsOf(item) {
+      if (typeof item.stat !== 'string') return { ...(item._cachedStats || {}) };
+      const stats = {};
+      for (const part of item.stat.split(';')) { if (!part) continue; const i = part.indexOf('='); stats[i < 0 ? part : part.slice(0, i)] = i < 0 ? true : part.slice(i + 1); }
+      return stats;
+    }
+    function data(raw, id) {
+      if (!raw || typeof raw !== 'object') return null;
+      const d = raw.d || raw;
+      const value = { ...raw, ...d, id: Number(d.id ?? raw.id ?? id), name: d.name ?? raw.name, icon: d.icon ?? raw.icon };
+      return Number.isSafeInteger(value.id) && value.id > 0 ? value : null;
+    }
+    function readItem(raw, id) {
+      const partial = data(raw, id); if (!partial) return null;
+      let native = null;
+      try { native = data(w.Engine?.items?.getItemById?.(partial.id) || w.g?.item?.[partial.id], partial.id); } catch {}
+      return { ...partial, ...native, id: partial.id };
+    }
+    function collection(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      const entries = raw instanceof w.Map ? [...raw.entries()] : Object.entries(raw);
+      return entries.map(([id, value]) => readItem(value, id)).filter(item => item && !item.del && item.loc === 'd');
+    }
+    function depotItems() {
+      try { const list = collection(w.Engine?.items?.fetchLocationItems?.('d')); if (list) return list; } catch {}
+      try { const list = collection(w.Engine?.items?.test?.()?.items); if (list) return list; } catch {}
+      const si = collection(w.g?.item); if (si) return si;
+      return [...cache.values()].map(item => readItem(item, item.id)).filter(item => item?.loc === 'd' && !item.del);
+    }
+    function depotOpen() {
+      if ([...doc.querySelectorAll('.depo-clan,.clan_depo')].some(node => node.getClientRects().length && w.getComputedStyle(node).visibility !== 'hidden')) return false;
+      if (!w.Engine && w.g?.depo?.vis) return true;
+      return [...doc.querySelectorAll('.depo:not(.depo-clan),.depo-window,.depo-wnd,.window-depo,#depo')].some(node => {
+        if (node.closest('.depo-clan,.clan_depo')) return false;
+        const style = w.getComputedStyle(node); return node.getClientRects().length > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      });
+    }
+    function syncIdentity() {
+      const next = identity();
+      if (profile !== next || engine !== w.Engine) { cache.clear(); results.replaceChildren(); scanned = false; signature = ''; profile = next; engine = w.Engine; status.textContent = 'Otwórz depozyt i wyszukaj duplikaty.'; }
+    }
+    function schedule() {
+      if (disposed || !scanned || refreshTimer !== null) return;
+      refreshTimer = w.setTimeout(() => { refreshTimer = null; refresh(); }, 150);
+    }
+    function attachParser() {
+      const owner = w.Engine?.communication || (!w.Engine ? w : null), key = w.Engine ? 'parseJSON' : 'parseInput';
+      if (!owner || typeof owner[key] !== 'function' || hooks.some(hook => hook.owner === owner)) return;
+      const original = owner[key];
+      function wrapper(...args) {
+        if (disposed || owner !== (w.Engine?.communication || w)) return Reflect.apply(original, this, args);
+        let packet = args[0];
+        if (typeof packet === 'string') { try { packet = JSON.parse(packet); } catch { packet = null; } }
+        let updates = null;
+        try { if (packet?.item && typeof packet.item === 'object') updates = Object.entries(packet.item).map(([id, item]) => [id, item && { ...item }]); } catch {}
+        const result = Reflect.apply(original, this, args);
+        if (!disposed) try {
+          syncIdentity();
+          for (const [id, patch] of updates || []) {
+            if (!patch || typeof patch !== 'object') continue;
+            const numeric = Number(patch.id ?? id); if (!Number.isSafeInteger(numeric) || numeric <= 0) continue;
+            if (patch.del || (patch.loc && patch.loc !== 'd')) cache.delete(numeric);
+            else {
+              const next = { ...cache.get(numeric), ...readItem(patch, numeric), ...patch, id: numeric };
+              if (next.loc === 'd') cache.set(numeric, next);
+            }
+          }
+          if (updates || packet?.depo !== undefined) schedule();
+        } catch (error) { console.warn('[Depo+] Dane:', error); }
+        return result;
+      }
+      owner[key] = wrapper; hooks.push({ owner, key, original, wrapper });
+    }
+    function groups(items) {
+      const map = new Map();
+      for (const item of items) {
+        const name = nameKey(item.name); if (!name) continue;
+        const stats = statsOf(item), base = name + '|' + (item.cl ?? '');
+        const properties = Object.keys(stats).filter(key => key !== 'amount' && key !== 'ammo').sort().map(key => key + '=' + String(stats[key])).join(';');
+        const key = base + (state.exact ? '|' + (item.tpl ?? '') + '|' + properties : '');
+        const rawAmount = Number(stats.amount ?? stats.ammo ?? 1), amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 1;
+        const valid = value => value !== null && value !== undefined && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0;
+        const x = valid(item.x) ? Number(item.x) : null, y = valid(item.y) ? Number(item.y) : null;
+        // The game's global depot x uses 14 columns per tab (also used by Maddonz's Depo adapter).
+        const position = { id: item.id, amount, tab: x === null ? null : Math.floor(x / 14) + 1, x: x === null ? null : x % 14 + 1, y: y === null ? null : y + 1,
+          upgrade: Number(stats.enhancement_upgrade_lvl) || 0, bound: !!(stats.soulbound || stats.permbound || stats.binds || stats.bind) };
+        if (!map.has(key)) map.set(key, { key, name: String(item.name), icon: item.icon, positions: [], total: 0 });
+        const group = map.get(key); group.positions.push(position); group.total += amount;
+      }
+      return [...map.values()].filter(group => group.positions.length > 1).sort((a, b) => b.positions.length - a.positions.length || a.name.localeCompare(b.name, 'pl'));
+    }
+    function imageURL(raw) {
+      if (typeof raw !== 'string' || !raw) return null;
+      try { const url = new w.URL(raw, w.CFG?.a_ipath || w.CFG?.ipath || w.location.origin + '/'); return ['http:', 'https:'].includes(url.protocol) || /^data:image\//i.test(raw) ? url.href : null; } catch { return null; }
+    }
+    function render(items, all) {
+      const query = nameKey(search.value), matches = all.filter(group => nameKey(group.name).includes(query));
+      const tabs = [...new Set(items.filter(item => item.x != null && Number.isFinite(Number(item.x))).map(item => Math.floor(Number(item.x) / 14) + 1))].sort((a, b) => a - b);
+      status.textContent = `Powtarzające się przedmioty: ${all.length}${query ? ' · pasujące: ' + matches.length : ''}. Pozycje w odczycie: ${items.length}. Zakładki: ${tabs.join(', ') || '—'}.`;
+      if (!all.length) status.textContent = `Brak duplikatów w odczytanych danych (${items.length} pozycji). Zakładki: ${tabs.join(', ') || '—'}.`;
+      const expanded = new Set([...results.querySelectorAll('details[open]')].map(node => node.dataset.group));
+      const scroll = results.scrollTop;
+      results.replaceChildren();
+      for (const group of matches) {
+        const details = doc.createElement('details'), summary = doc.createElement('summary');
+        details.dataset.group = group.key; details.open = expanded.has(group.key);
+        const visual = doc.createElement('span'); visual.className = 'item-icon';
+        const source = imageURL(group.icon);
+        if (source) { const image = doc.createElement('img'); image.src = source; image.alt = ''; image.loading = 'lazy'; visual.append(image); } else visual.innerHTML = icon;
+        const name = doc.createElement('span'); name.className = 'item-name'; name.textContent = group.name;
+        const count = doc.createElement('span'); count.className = 'count'; count.textContent = group.positions.length + ' poz.';
+        summary.append(visual, name, count); details.append(summary);
+        const list = doc.createElement('ul');
+        const total = doc.createElement('li'); total.textContent = `Łącznie: ${group.total} szt. w ${group.positions.length} pozycjach.`; list.append(total);
+        for (const position of group.positions.sort((a, b) => (a.tab ?? Infinity) - (b.tab ?? Infinity) || (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0))) {
+          const line = doc.createElement('li');
+          line.textContent = (position.tab && position.y ? `Zakładka ${position.tab} · pole ${position.x}, ${position.y}` : 'Pozycja niedostępna') + ` · ${position.amount} szt.` + (position.upgrade ? ` · +${position.upgrade}` : '') + (position.bound ? ' · związany' : '');
+          list.append(line);
+        }
+        details.append(list); results.append(details);
+      }
+      results.scrollTop = scroll; place();
+    }
+    function refresh(force = false) {
+      if (disposed) return;
+      syncIdentity(); attachParser();
+      const open = depotOpen(); scanButton.disabled = !open;
+      if (!open) { if (scanned) { status.textContent = 'Depozyt zamknięty. Otwórz go i wyszukaj ponownie.'; results.replaceChildren(); scanned = false; signature = ''; } return; }
+      if (!scanned) return;
+      try {
+        const items = depotItems();
+        const next = JSON.stringify([state.exact, search.value, items.map(item => [item.id, item.name, item.tpl, item.stat, item._cachedStats, item.x, item.y, item.icon])]);
+        if (force || next !== signature) { signature = next; render(items, groups(items)); }
+      } catch (error) { results.replaceChildren(); status.textContent = 'Nie udało się odczytać przedmiotów depozytu.'; console.warn('[Depo+]', error); }
+    }
+    function place() {
+      if (w.__gogatkiTileDock?.isDocked(host)) return;
+      state.right = Math.max(0, Math.min(state.right, Math.max(0, w.innerWidth - host.offsetWidth)));
+      state.top = Math.max(0, Math.min(state.top, Math.max(0, w.innerHeight - host.offsetHeight)));
+      host.style.right = state.right + 'px'; host.style.top = state.top + 'px';
+    }
+    function layout() {
+      const tile = doc.querySelector('#gogatek-panel')?.shadowRoot?.querySelector('.launcher')?.getBoundingClientRect().height || 28;
+      root.querySelector('.panel').style.setProperty('--tile', tile + 'px');
+      root.querySelector('.panel').classList.toggle('collapsed', state.collapsed);
+      root.querySelector('.gear').setAttribute('aria-expanded', String(!state.collapsed)); place();
+    }
+    scanButton.addEventListener('click', () => { scanned = true; refresh(true); });
+    search.addEventListener('input', () => refresh(true));
+    exact.addEventListener('change', () => { state.exact = exact.checked; save(); refresh(true); });
+    const gear = root.querySelector('.gear');
+    gear.addEventListener('click', () => { state.collapsed = !state.collapsed; layout(); save(); });
+    gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; layout(); save(); });
+    const header = root.querySelector('header'); let drag = null;
+    header.addEventListener('pointerdown', event => { if (event.button !== 0 || event.target.closest('button')) return; drag = { x: event.clientX, y: event.clientY, right: state.right, top: state.top }; header.setPointerCapture(event.pointerId); });
+    header.addEventListener('pointermove', event => { if (!drag) return; state.right = drag.right + drag.x - event.clientX; state.top = drag.top + event.clientY - drag.y; place(); });
+    const endDrag = () => { if (drag) { drag = null; save(); } };
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) header.addEventListener(type, endDrag);
+    function destroy(event) {
+      if (disposed || event?.persisted) return; disposed = true; w.clearInterval(timer); w.clearTimeout(refreshTimer);
+      for (const hook of hooks.reverse()) if (hook.owner[hook.key] === hook.wrapper) hook.owner[hook.key] = hook.original;
+      cache.clear(); host.remove(); w.removeEventListener('resize', layout); w.removeEventListener('pagehide', destroy);
+      if (w.__gogatkiDepoPlus?.destroy === destroy) delete w.__gogatkiDepoPlus;
+    }
+    w.__gogatkiDepoPlus = { destroy };
+    doc.body.append(host); syncIdentity(); attachParser(); layout(); refresh();
+    timer = w.setInterval(refresh, 1000);
+    w.addEventListener('resize', layout); w.addEventListener('pagehide', destroy);
+  }
+});
