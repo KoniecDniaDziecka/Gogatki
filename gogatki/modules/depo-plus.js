@@ -1,6 +1,6 @@
-// Depo+ 1.1.0 — duplicate finder with stack compatibility; inventory reads only.
+// Depo+ 1.2.0 — duplicate finder with sequential withdrawal on explicit request.
 GogatkiRuntime.register({
-  id: 'depo-plus', name: 'Depo+', description: 'Wyszukiwanie powtarzających się przedmiotów w depozycie.',
+  id: 'depo-plus', name: 'Depo+', description: 'Duplikaty w depozycie i wyjmowanie grup do torby.',
   start() {
     'use strict';
     const w = unsafeWindow, doc = w.document, KEY = 'depo-plus:global:v1';
@@ -12,6 +12,7 @@ GogatkiRuntime.register({
     for (const key of ['collapsed', 'exact', 'onlyMergeable']) if (typeof saved?.[key] === 'boolean') state[key] = saved[key];
     const cache = new Map(), hooks = [];
     let disposed = false, profile = null, engine = null, scanned = false, timer = null, refreshTimer = null, signature = '';
+    let batch = null, transfer = null;
     const identity = () => w.location.hostname + ':' + (w.Engine?.hero?.d?.id || w.hero?.id || '');
     const nameKey = value => String(value || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl');
     const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 11h8M3 11v9h9M8 4v7M14 4v5"/><circle cx="16" cy="15" r="4"/><path d="m19 18 3 3"/></svg>';
@@ -27,15 +28,16 @@ GogatkiRuntime.register({
       main{padding:8px;max-height:calc(100vh - 60px);overflow:auto}label{display:flex;align-items:center;gap:6px;margin:7px 0}.search{display:block}.search input{display:block;width:100%;margin-top:4px;padding:5px;background:#252b31;border:1px solid #668298;border-radius:3px;color:#c7d0d9}
       input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
       input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
-      .scan{width:100%}p{margin:6px 0;color:#b1c0cb;font-size:11px;overflow-wrap:anywhere}.results{max-height:330px;overflow:auto}.results:empty{display:none}
+      .actions{display:flex;gap:5px}.scan{flex:1}.take{margin:5px 0}.operation{color:#12c9bd}p{margin:6px 0;color:#b1c0cb;font-size:11px;overflow-wrap:anywhere}.results{max-height:330px;overflow:auto}.results:empty{display:none}
       details{border-top:1px solid #66829855;padding:5px 0}summary{cursor:pointer;display:flex;align-items:center;gap:7px;list-style:none}summary::marker{content:''}.item-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;color:#12c9bd}.item-icon img{width:32px;height:32px;object-fit:contain}.item-info{flex:1;min-width:0;overflow-wrap:anywhere}.item-name,.merge-note{display:block}.merge-note{font-size:11px;color:#b1c0cb}.merge-note[data-mergeable=true]{color:#12c9bd}.count{color:#12c9bd;white-space:nowrap}ul{padding:0 0 0 20px;margin:5px 0;color:#b1c0cb;font-size:11px}li{margin:4px 0}
       main,.results{scrollbar-width:thin;scrollbar-color:#668298 #171b20}::-webkit-scrollbar{width:7px}::-webkit-scrollbar-track{background:#171b20}::-webkit-scrollbar-thumb{background:#668298;border:2px solid #171b20;border-radius:4px}
       .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
     </style><section class="panel"><header><strong>Depo+</strong><button class="gear" type="button" title="LPM: rozwiń · PPM: zwiń" aria-label="Depo+ — rozwiń lub zwiń">${icon}</button></header>
-      <main><button class="scan" type="button">Szukaj duplikatów</button><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><label><input class="mergeable" type="checkbox"> Tylko do połączenia</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">Wyniki obejmują dane udostępnione przez grę. Jeśli brakuje zakładki, otwórz ją i wyszukaj ponownie.</p><div class="results"></div></main></section>`;
+      <main><div class="actions"><button class="scan" type="button">Szukaj duplikatów</button><button class="stop" type="button" hidden>Stop</button></div><p class="operation" role="status" hidden></p><label class="search">Szukaj nazwy<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label><label><input class="exact" type="checkbox"> Tylko identyczne właściwości</label><label><input class="mergeable" type="checkbox"> Tylko do połączenia</label><p class="status" role="status">Otwórz depozyt i wyszukaj duplikaty.</p><p class="scope">PPM na grupie wyjmuje jej przedmioty do torby. Wyniki obejmują dane wczytane przez grę; brakującą zakładkę otwórz i ponów wyszukiwanie.</p><div class="results"></div></main></section>`;
     const status = root.querySelector('.status'), results = root.querySelector('.results'), scanButton = root.querySelector('.scan');
     const exact = root.querySelector('.exact'), search = root.querySelector('input[type=search]'); exact.checked = state.exact;
     const mergeable = root.querySelector('.mergeable'); mergeable.checked = state.onlyMergeable;
+    const operation = root.querySelector('.operation'), stopButton = root.querySelector('.stop');
     function save() { try { GM_setValue(KEY, { ...state }); } catch { status.textContent = 'Nie udało się zapisać ustawień.'; } }
     function statsOf(item) {
       if (typeof item.stat !== 'string') return { ...(item._cachedStats || {}) };
@@ -55,10 +57,10 @@ GogatkiRuntime.register({
       try { native = data(w.Engine?.items?.getItemById?.(partial.id) || w.g?.item?.[partial.id], partial.id); } catch {}
       return { ...partial, ...native, id: partial.id };
     }
-    function collection(raw) {
+    function collection(raw, location = 'd') {
       if (!raw || typeof raw !== 'object') return null;
       const entries = raw instanceof w.Map ? [...raw.entries()] : Object.entries(raw);
-      return entries.map(([id, value]) => readItem(value, id)).filter(item => item && !item.del && item.loc === 'd');
+      return entries.map(([id, value]) => readItem(value, id)).filter(item => item && !item.del && item.loc === location);
     }
     function depotItems() {
       try { const list = collection(w.Engine?.items?.fetchLocationItems?.('d')); if (list) return list; } catch {}
@@ -76,7 +78,7 @@ GogatkiRuntime.register({
     }
     function syncIdentity() {
       const next = identity();
-      if (profile !== next || engine !== w.Engine) { cache.clear(); results.replaceChildren(); scanned = false; signature = ''; profile = next; engine = w.Engine; status.textContent = 'Otwórz depozyt i wyszukaj duplikaty.'; }
+      if (profile !== next || engine !== w.Engine) { stopBatch('Zmieniono postać lub silnik gry. Wyjmowanie zatrzymane.'); cache.clear(); results.replaceChildren(); scanned = false; signature = ''; profile = next; engine = w.Engine; status.textContent = 'Otwórz depozyt i wyszukaj duplikaty.'; }
     }
     function schedule() {
       if (disposed || !scanned || refreshTimer !== null) return;
@@ -91,8 +93,11 @@ GogatkiRuntime.register({
         let packet = args[0];
         if (typeof packet === 'string') { try { packet = JSON.parse(packet); } catch { packet = null; } }
         let updates = null;
+        const reply = packet && typeof packet === 'object' ? { t: packet.t, e: packet.e, w: packet.w, error: packet.error, alert: packet.alert, warning: packet.warning, ask: packet.ask } : null;
         try { if (packet?.item && typeof packet.item === 'object') updates = Object.entries(packet.item).map(([id, item]) => [id, item && { ...item }]); } catch {}
-        const result = Reflect.apply(original, this, args);
+        let result;
+        try { result = Reflect.apply(original, this, args); }
+        catch (error) { transfer?.reject(Error('Błąd odczytu odpowiedzi gry. Sprawdź ostatnie wyjęcie.')); throw error; }
         if (!disposed) try {
           syncIdentity();
           for (const [id, patch] of updates || []) {
@@ -105,6 +110,7 @@ GogatkiRuntime.register({
             }
           }
           if (updates || packet?.depo !== undefined) schedule();
+          observeTransfer(reply, updates);
         } catch (error) { console.warn('[Depo+] Dane:', error); }
         return result;
       }
@@ -158,6 +164,115 @@ GogatkiRuntime.register({
       }
       return duplicates.sort((a, b) => b.positions.length - a.positions.length || a.name.localeCompare(b.name, 'pl'));
     }
+    function groupKey(item, exactMode) {
+      const stats = statsOf(item);
+      const properties = Object.keys(stats).filter(key => key !== 'amount' && key !== 'ammo').sort().map(key => key + '=' + String(stats[key])).join(';');
+      return nameKey(item.name) + '|' + (item.cl ?? '') + (exactMode ? '|' + (item.tpl ?? '') + '|' + properties : '');
+    }
+    function itemAmount(item) { const stats = statsOf(item), amount = Number(stats.amount ?? stats.ammo ?? 1); return Number.isFinite(amount) && amount > 0 ? amount : 1; }
+    function stackKey(item) {
+      const stats = statsOf(item), field = stats.amount !== undefined ? 'amount' : stats.ammo !== undefined ? 'ammo' : '';
+      const rest = typeof item.stat === 'string' ? item.stat.split(';').filter(part => part && !/^(amount|ammo)=/.test(part)).sort().join(';') : Object.keys(stats).filter(key => key !== 'amount' && key !== 'ammo').sort().map(key => key + '=' + String(stats[key])).join(';');
+      return `${item.tpl ?? item.name}|${field}|${rest}`;
+    }
+    function bagTotal(item) {
+      let items = null;
+      try { items = collection(w.Engine?.items?.fetchLocationItems?.('g'), 'g'); } catch {}
+      if (!items) try { items = collection(w.Engine?.items?.test?.()?.items, 'g'); } catch {}
+      if (!items) items = collection(w.g?.item, 'g');
+      return items ? items.filter(candidate => stackKey(candidate) === stackKey(item)).reduce((sum, candidate) => sum + itemAmount(candidate), 0) : null;
+    }
+    function sayOperation(message) { operation.textContent = message; operation.hidden = !message; }
+    function transferControls() {
+      scanButton.disabled = !!batch || !depotOpen(); search.disabled = exact.disabled = mergeable.disabled = !!batch;
+      stopButton.hidden = !batch;
+      for (const button of root.querySelectorAll('.take')) button.disabled = !!batch;
+    }
+    function stopBatch(message) {
+      if (!batch) return;
+      batch.cancelled = true;
+      if (transfer) transfer.reject(Error(message));
+      if (batch.delayEnd) batch.delayEnd();
+      sayOperation(message);
+    }
+    function assertBatch(run) {
+      if (disposed || batch !== run || run.cancelled) throw Error('Wyjmowanie zatrzymane.');
+      if (identity() !== run.profile || w.Engine !== run.engine) throw Error('Zmieniono postać lub silnik gry.');
+      if (!depotOpen()) throw Error('Depozyt został zamknięty.');
+      if ((w.Engine?.lock || w.g?.lock)?.check?.('battle')) throw Error('Rozpoczęła się walka.');
+      if (typeof w._g !== 'function') throw Error('Gra nie udostępnia wyjmowania przedmiotów.');
+    }
+    function errorText(value) {
+      if (typeof value === 'string') return value.replace(/<[^>]*>/g, '').slice(0, 300);
+      return value && typeof value === 'object' ? errorText(value.message || value.text || value.msg) : '';
+    }
+    function observeTransfer(reply, updates) {
+      const entry = transfer; if (!entry || !reply) return;
+      const detail = errorText(reply.error || reply.alert || reply.warning || reply.w);
+      if (reply.t === 'reload' || reply.e === 'error' || reply.error || reply.alert || reply.warning || reply.ask || reply.w === 'error' || /(?:brak|nie ma|nie masz|za mało).*(?:miejsc|woln)|torb.*pełn/i.test(detail)) {
+        entry.reject(Error(detail || 'Gra zatrzymała operację lub wymaga odpowiedzi.')); return;
+      }
+      const patch = updates?.find(([id, value]) => Number(value?.id ?? id) === entry.item.id)?.[1];
+      if (!patch) return;
+      const current = readItem(patch, entry.item.id);
+      if (patch.loc === 'g' || !patch.del && current?.loc === 'g') { entry.resolve(); return; }
+      // Some responses merge the withdrawn stack directly into an existing bag stack.
+      // Require both deletion of the requested depot ID and the matching quantity gain.
+      if (patch.del && entry.beforeBag !== null && bagTotal(entry.item) >= entry.beforeBag + itemAmount(entry.item)) entry.resolve();
+    }
+    function withdraw(item, run) {
+      assertBatch(run);
+      return new Promise((resolve, reject) => {
+        const entry = { item, beforeBag: bagTotal(item), timer: null,
+          resolve() { if (transfer !== entry) return; w.clearTimeout(entry.timer); transfer = null; resolve(); },
+          reject(error) { if (transfer !== entry) return; w.clearTimeout(entry.timer); transfer = null; reject(error); } };
+        transfer = entry;
+        entry.timer = w.setTimeout(() => entry.reject(Error('Brak potwierdzenia wyjęcia. Sprawdź przedmiot w torbie; żądanie nie będzie ponawiane.')), 10000);
+        try { w._g('depo&get=' + item.id); } catch (error) { entry.reject(error); }
+      });
+    }
+    function pauseBatch(run) {
+      return new Promise(resolve => {
+        const timer = w.setTimeout(finish, 150);
+        function finish() { w.clearTimeout(timer); run.delayEnd = null; resolve(); }
+        run.delayEnd = finish;
+      });
+    }
+    async function takeGroup(group) {
+      if (batch || disposed) return;
+      const displayedProfile = profile, displayedEngine = engine;
+      syncIdentity();
+      if (!scanned || profile !== displayedProfile || engine !== displayedEngine) { sayOperation('Zmieniono dane postaci. Wyszukaj przedmioty ponownie.'); return; }
+      const key = group.key, exactMode = state.exact, onlyMergeable = state.onlyMergeable;
+      const current = depotItems(), freshGroup = groups(current, new Set(exclusions())).find(candidate => candidate.key === key);
+      const allowed = onlyMergeable ? new Set(freshGroup?.positions.filter(position => position.canMerge).map(position => position.id) || []) : null;
+      const selected = current.filter(item => groupKey(item, exactMode) === key && (!allowed || allowed.has(item.id)));
+      if (!selected.length) { sayOperation('Brak pasujących przedmiotów do wyjęcia. Odświeżono wynik.'); refresh(true); return; }
+      const run = { profile: identity(), engine: w.Engine, cancelled: false, delayEnd: null, completed: 0, skipped: 0 };
+      batch = run; transferControls();
+      try {
+        assertBatch(run);
+        for (const selectedItem of selected) {
+          assertBatch(run);
+          const item = depotItems().find(candidate => candidate.id === selectedItem.id);
+          if (!item || groupKey(item, exactMode) !== key) { run.skipped++; continue; }
+          if (onlyMergeable) {
+            const stats = statsOf(item), capacity = Number(stats.capacity);
+            if (exclusions().includes(nameKey(item.name)) || stackKey(item) !== stackKey(selectedItem) || !(itemAmount(item) < capacity)) { run.skipped++; continue; }
+          }
+          sayOperation(`Wyjmowanie: ${group.name} · ${run.completed}/${selected.length}`);
+          await withdraw(item, run); run.completed++; assertBatch(run);
+          refresh(true);
+          if (run.completed + run.skipped < selected.length) await pauseBatch(run);
+        }
+        sayOperation(`Wyjęto: ${run.completed}/${selected.length}${run.skipped ? ' · pominięto: ' + run.skipped : ''}.`);
+      } catch (error) {
+        if (!run.cancelled) sayOperation(`Wyjęto: ${run.completed}/${selected.length}. ${error.message}`);
+      } finally {
+        if (batch === run) batch = null;
+        if (!disposed) { transferControls(); refresh(true); }
+      }
+    }
     function imageURL(raw) {
       if (typeof raw !== 'string' || !raw) return null;
       try { const url = new w.URL(raw, w.CFG?.a_ipath || w.CFG?.ipath || w.location.origin + '/'); return ['http:', 'https:'].includes(url.protocol) || /^data:image\//i.test(raw) ? url.href : null; } catch { return null; }
@@ -173,6 +288,10 @@ GogatkiRuntime.register({
       for (const group of matches) {
         const details = doc.createElement('details'), summary = doc.createElement('summary');
         details.dataset.group = group.key; details.open = expanded.has(group.key);
+        const countToTake = state.onlyMergeable ? group.mergeableCount : group.positions.length;
+        summary.title = state.onlyMergeable ? `PPM: wyjmij stosy do połączenia (${countToTake})` : `PPM: wyjmij wszystkie pozycje tej grupy (${countToTake})`;
+        const startTake = () => { void takeGroup(group).catch(error => sayOperation('Nie udało się rozpocząć wyjmowania: ' + error.message)); };
+        details.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); startTake(); });
         const visual = doc.createElement('span'); visual.className = 'item-icon';
         const source = imageURL(group.icon);
         if (source) { const image = doc.createElement('img'); image.src = source; image.alt = ''; image.loading = 'lazy'; visual.append(image); } else visual.innerHTML = icon;
@@ -192,14 +311,18 @@ GogatkiRuntime.register({
             (position.blocked ? ' · wykluczony w Stos+' : position.full ? ' · pełny stos' : position.canMerge ? ' · można połączyć' : position.stack && position.capacity === null ? ' · nieznany limit stosu' : '');
           list.append(line);
         }
-        details.append(list); results.append(details);
+        const take = doc.createElement('button'); take.type = 'button'; take.className = 'take'; take.disabled = !!batch;
+        take.textContent = state.onlyMergeable ? 'Wyjmij stosy do połączenia' : 'Wyjmij wszystkie';
+        take.addEventListener('click', startTake);
+        details.append(list, take); results.append(details);
       }
       results.scrollTop = scroll; place();
     }
     function refresh(force = false) {
       if (disposed) return;
       syncIdentity(); attachParser();
-      const open = depotOpen(); scanButton.disabled = !open;
+      const open = depotOpen(); scanButton.disabled = !!batch || !open;
+      if (batch && (!open || (w.Engine?.lock || w.g?.lock)?.check?.('battle'))) stopBatch('Depozyt zamknięty lub rozpoczęła się walka. Wyjmowanie zatrzymane.');
       if (!open) { if (scanned) { status.textContent = 'Depozyt zamknięty. Otwórz go i wyszukaj ponownie.'; results.replaceChildren(); scanned = false; signature = ''; } return; }
       if (!scanned) return;
       try {
@@ -225,6 +348,7 @@ GogatkiRuntime.register({
     search.addEventListener('input', () => refresh(true));
     exact.addEventListener('change', () => { state.exact = exact.checked; save(); refresh(true); });
     mergeable.addEventListener('change', () => { state.onlyMergeable = mergeable.checked; save(); refresh(true); });
+    stopButton.addEventListener('click', () => stopBatch('Zatrzymano. Wysłane wyjęcie może jeszcze zostać wykonane przez grę.'));
     const gear = root.querySelector('.gear');
     gear.addEventListener('click', () => { state.collapsed = !state.collapsed; layout(); save(); });
     gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; layout(); save(); });
@@ -234,7 +358,7 @@ GogatkiRuntime.register({
     const endDrag = () => { if (drag) { drag = null; save(); } };
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) header.addEventListener(type, endDrag);
     function destroy(event) {
-      if (disposed || event?.persisted) return; disposed = true; w.clearInterval(timer); w.clearTimeout(refreshTimer);
+      if (disposed || event?.persisted) return; stopBatch('Wyjmowanie zatrzymane.'); disposed = true; w.clearInterval(timer); w.clearTimeout(refreshTimer);
       for (const hook of hooks.reverse()) if (hook.owner[hook.key] === hook.wrapper) hook.owner[hook.key] = hook.original;
       cache.clear(); host.remove(); w.removeEventListener('resize', layout); w.removeEventListener('pagehide', destroy);
       if (w.__gogatkiDepoPlus?.destroy === destroy) delete w.__gogatkiDepoPlus;

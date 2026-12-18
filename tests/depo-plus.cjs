@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/depo-plus.js'), 'utf8');
 const dockSource = fs.readFileSync(path.join(__dirname, '../gogatki/dock.js'), 'utf8');
+const stosSource = fs.readFileSync(path.join(__dirname, '../gogatki/modules/stos-plus.js'), 'utf8');
 const item = (id, name, x, stat = 'rarity=unique;lvl=100', extra = {}) => ({ id, loc: 'd', cl: 9, tpl: 10, name, x, y: 0, stat, ...extra });
 const initial = {
   1: item(1, 'Pierścień', 1), 2: item(2, 'Pierścień', 15, 'lvl=100;rarity=unique', { y: 2 }),
@@ -20,11 +21,39 @@ async function fixture(browser, mode, options = {}) {
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(request.url()));
   await page.setContent('<style>.depo{width:200px;height:100px}</style><div class="depo" id="depo"><div class="card active"><span class="number">1</span></div></div>');
-  await page.evaluate(({ mode, options, initial, source, dockSource }) => {
+  await page.evaluate(({ mode, options, initial, source, dockSource, stosSource }) => {
     window.unsafeWindow = window; window.saved = {}; window.test = { items: structuredClone(options.initial || initial), gameRequests: [], writes: [] };
     window.GM_getValue = (key, fallback) => saved[key] ?? fallback;
     window.GM_setValue = (key, value) => { saved[key] = structuredClone(value); test.writes.push(key); };
-    window._g = (...args) => { test.gameRequests.push(args); throw Error('Depo+ must never send game requests'); };
+    test.inFlight = 0; test.maxInFlight = 0;
+    const nativeTimeout = window.setTimeout.bind(window);
+    if (options.fastTimeout) window.setTimeout = (fn, delay, ...args) => nativeTimeout(fn, delay === 10000 ? 200 : delay, ...args);
+    const qty = item => Number(/(?:^|;)(?:amount|ammo)=(\d+)/.exec(item?.stat || '')?.[1] || 1);
+    const setQty = (item, amount) => ({ ...item, stat: item.stat.replace(/((?:^|;)(?:amount|ammo)=)\d+/, (_, prefix) => prefix + amount) });
+    window._g = query => {
+      test.gameRequests.push(query);
+      if (!options.withdraw) throw Error('Scanning must never send game requests');
+      if (options.stos && query.startsWith('moveitem&')) {
+        const params = new URLSearchParams(query), source = test.items[params.get('id')];
+        const target = Object.values(test.items).find(item => item.loc === 'g' && item.id !== source.id && item.x === Number(params.get('x')) && item.y === Number(params.get('y')));
+        const moved = Math.min(qty(source), 100 - qty(target));
+        test.parse({ item: { [target.id]: setQty(target, qty(target) + moved), [source.id]: qty(source) === moved ? { del: 1 } : setQty(source, qty(source) - moved) } }); return;
+      }
+      if (!/^depo&get=\d+$/.test(query)) throw Error('Unexpected game request');
+      test.inFlight++; test.maxInFlight = Math.max(test.maxInFlight, test.inFlight);
+      const id = Number(query.split('=')[1]), item = test.items[id];
+      if (options.noResponse) return;
+      if (options.unrelated) nativeTimeout(() => test.parse({ item: { 999: { id: 999, loc: 'g', name: 'Niepowiązany', tpl: 999, stat: 'amount=1;capacity=10', x: 90, y: 0 } } }), 10);
+      const reply = () => {
+        test.inFlight--;
+        if (options.rejectAfter != null && test.gameRequests.filter(query => query.startsWith('depo&get=')).length > options.rejectAfter) { test.parse({ e: 'ok', alert: 'Brak miejsca w torbie.' }); return; }
+        if (options.directMerge) {
+          const target = Object.values(test.items).find(candidate => candidate.loc === 'g' && candidate.name === item.name);
+          test.parse({ item: { [id]: { del: 1 }, [target.id]: setQty(target, qty(target) + qty(item)) } });
+        } else test.parse({ item: { [id]: { loc: 'g', x: id + 50, y: 0 } } });
+      };
+      if (options.responseDelay) nativeTimeout(reply, options.responseDelay); else reply();
+    };
     const native = function(packet, extra) {
       test.nativeThis = this; test.extra = extra; test.inputType = typeof packet;
       if (extra === 'throw') throw Error('Native parser failure');
@@ -42,16 +71,17 @@ async function fixture(browser, mode, options = {}) {
       window.Engine = { hero: { d: { id: 100 } }, map: {}, items, communication: { parseJSON: native } };
     } else { window.hero = { id: 100 }; window.g = { item: test.items, depo: { vis: true } }; window.parseInput = native; }
     test.parse = (packet, extra) => mode === 'NI' ? Engine.communication.parseJSON(packet, extra) : parseInput(packet, extra);
+    if (options.stos) new Function('GogatkiRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', stosSource)({ register: definition => definition.start() }, window, GM_getValue, GM_setValue);
     if (options.dock) new Function('GogatkiDockRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', dockSource)({ register: definition => { window.__gogatkiTileDock = definition.create(); } }, window, GM_getValue, GM_setValue);
     test.install = () => new Function('GogatkiRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', source)({ register: definition => definition.start() }, window, GM_getValue, GM_setValue);
     test.install();
     if (options.cacheOnly) test.parse({ depo: {}, item: structuredClone(test.items) });
-  }, { mode, options, initial, source, dockSource });
+  }, { mode, options, initial, source, dockSource, stosSource });
   const host = page.locator('#gogatki-depo-plus');
   return { page, host, group: name => host.locator('details').filter({ has: page.locator('.item-name').filter({ hasText: new RegExp('^' + name + '$') }) }),
     async open() { await host.getByRole('button', { name: 'Depo+ — rozwiń lub zwiń' }).click(); },
     async scan() { await host.getByRole('button', { name: 'Szukaj duplikatów', exact: true }).click(); },
-    async done() { await page.evaluate(() => dispatchEvent(new Event('pagehide'))); assert.deepEqual(errors, []); assert.deepEqual(requests, []); assert.deepEqual(await page.evaluate(() => test.gameRequests), []); await page.close(); }
+    async done() { await page.evaluate(() => dispatchEvent(new Event('pagehide'))); assert.deepEqual(errors, []); assert.deepEqual(requests, []); const sent = await page.evaluate(() => test.gameRequests); if (!options.withdraw) assert.deepEqual(sent, []); else assert(sent.every(query => /^depo&get=\d+$/.test(query) || options.stos && query.startsWith('moveitem&'))); await page.close(); }
   };
 }
 (async () => {
@@ -171,6 +201,104 @@ async function fixture(browser, mode, options = {}) {
       assert.equal(await f.group('Strzały').count(), 0);
       checks += 27; await f.done();
     }
-    console.log('Depo+: ' + checks + ' checks passed (NI/SI, cross-tab duplicates, exact variants, capacities/full stacks, merge compatibility, Stos+ exclusions, live changes, filtering, parser semantics, dock, cleanup; no game requests).');
+    for (const mode of ['NI', 'SI']) {
+      for (const options of [{}, { responseDelay: 200, unrelated: true, mutate: true }]) {
+        const f = await fixture(browser, mode, { withdraw: true, ...options }), p = f.page;
+        await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click();
+        assert.deepEqual(await p.evaluate(() => test.gameRequests), [], 'Left click expands without withdrawing');
+        await f.group('Mikstura').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=4', 'depo&get=5']);
+        assert.equal(await p.evaluate(() => test.maxInFlight), 1, 'Only one withdrawal awaits confirmation');
+        assert.deepEqual(await p.evaluate(() => [test.items[4].loc, test.items[5].loc, test.items[1].loc]), ['g', 'g', 'd']);
+        assert.equal(await f.group('Mikstura').count(), 0, 'Queue continues even after its duplicate group disappears');
+        checks += 5; await f.done();
+      }
+      {
+        const f = await fixture(browser, mode, { withdraw: true }), p = f.page;
+        await f.open(); await f.scan(); await f.host.getByLabel('Tylko identyczne właściwości').check();
+        await f.group('Pierścień').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=1', 'depo&get=2']);
+        assert.equal(await p.evaluate(() => test.items[3].loc), 'd', 'Exact filter does not withdraw another upgrade/binding variant');
+        checks += 2; await f.done();
+      }
+      {
+        const data = { 1: item(1, 'Stos', 1, 'amount=100;capacity=100'), 2: item(2, 'Stos', 2, 'amount=20;capacity=100'), 3: item(3, 'Stos', 3, 'amount=30;capacity=100') };
+        const f = await fixture(browser, mode, { withdraw: true, initial: data }), p = f.page;
+        await f.open(); await f.scan(); await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
+        await f.group('Stos').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=2', 'depo&get=3']);
+        assert.equal(await p.evaluate(() => test.items[1].loc), 'd', 'Merge-only withdrawal leaves full stacks in the depot');
+        checks += 2; await f.done();
+      }
+      for (const options of [{ rejectAfter: 0 }, { rejectAfter: 1 }, { noResponse: true, fastTimeout: true }]) {
+        const f = await fixture(browser, mode, { withdraw: true, ...options }), p = f.page;
+        await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.stop').hidden);
+        const count = await p.evaluate(() => test.gameRequests.length);
+        assert.equal(count, options.rejectAfter === 1 ? 2 : 1, 'Rejection/timeout stops without repeating an uncertain request');
+        assert.match(await f.host.locator('.operation').textContent(), options.noResponse ? /Brak potwierdzenia/ : /Brak miejsca/);
+        await p.waitForTimeout(300); assert.equal(await p.evaluate(() => test.gameRequests.length), count);
+        checks += 3; await f.done();
+      }
+      for (const action of ['stop', 'close', 'character', 'pagehide']) {
+        const f = await fixture(browser, mode, { withdraw: true, responseDelay: 300 }), p = f.page;
+        await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => test.gameRequests.length === 1);
+        if (action === 'stop') await f.host.getByRole('button', { name: 'Stop', exact: true }).click();
+        else await p.evaluate(action => {
+          if (action === 'close') { document.getElementById('depo').style.display = 'none'; if (window.g) g.depo.vis = false; }
+          if (action === 'character') (window.Engine?.hero.d || window.hero).id++;
+          if (action === 'pagehide') dispatchEvent(new Event('pagehide'));
+        }, action);
+        await p.waitForTimeout(650); assert.equal(await p.evaluate(() => test.gameRequests.length), 1, action + ' prevents subsequent withdrawals');
+        checks++; await f.done();
+      }
+      {
+        const data = { ...initial, 90: item(90, 'Mikstura', 90, 'amount=50;capacity=100', { loc: 'g', cl: 16, tpl: 20 }) };
+        const f = await fixture(browser, mode, { withdraw: true, directMerge: true, mutate: true, initial: data }), p = f.page;
+        await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        assert.equal(await p.evaluate(() => test.items[90].stat), 'amount=65;capacity=100');
+        assert.equal(await p.evaluate(() => test.gameRequests.length), 2, 'Direct server merges count as confirmed withdrawals');
+        checks += 2; await f.done();
+      }
+      {
+        const data = { ...initial, 90: item(90, 'Mikstura', 90, 'amount=50;capacity=100', { loc: 'g', cl: 16, tpl: 20 }) };
+        const f = await fixture(browser, mode, { withdraw: true, stos: true, responseDelay: 350, initial: data }), p = f.page;
+        await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => test.gameRequests.some(query => query.startsWith('moveitem&')));
+        assert.equal(await p.evaluate(() => Object.values(test.items).filter(item => item.loc === 'g' && item.name === 'Mikstura').reduce((n, item) => n + Number(/amount=(\d+)/.exec(item.stat)[1]), 0)), 65);
+        assert.equal(await p.evaluate(() => test.gameRequests.filter(query => query.startsWith('depo&get=')).length), 2);
+        checks++; await f.done();
+      }
+      {
+        const f = await fixture(browser, mode, { withdraw: true }), p = f.page;
+        await f.open(); await f.scan();
+        await p.evaluate(() => {
+          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        });
+        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        assert.equal(await p.evaluate(() => test.gameRequests.length), 2, 'Repeated right click cannot start overlapping queues');
+        checks++; await f.done();
+      }
+      {
+        const f = await fixture(browser, mode, { withdraw: true }), p = f.page;
+        await f.open(); await f.scan();
+        await p.evaluate(() => {
+          (window.Engine?.hero.d || window.hero).id++;
+          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        });
+        assert.deepEqual(await p.evaluate(() => test.gameRequests), [], 'A stale row from another character cannot initiate withdrawals');
+        checks++; await f.done();
+      }
+    }
+    console.log('Depo+: ' + checks + ' checks passed (NI/SI, duplicate/merge search, sequential right-click withdrawal, filters, own acknowledgements, rejection/timeout, cancellation, direct merges, Stos+ integration, dock, cleanup).');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

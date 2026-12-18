@@ -10,8 +10,8 @@
     {
       "id": "depo-plus",
       "name": "Depo+",
-      "description": "Wyszukiwanie powtarzających się przedmiotów w depozycie.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=1.1.0"
+      "description": "Duplikaty w depozycie i wyjmowanie grup do torby.",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=1.2.0"
     },
     {
       "id": "blogo-plus",
