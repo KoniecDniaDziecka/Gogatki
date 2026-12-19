@@ -2,6 +2,12 @@
   "schemaVersion": 1,
   "modules": [
     {
+      "id": "backpack",
+      "name": "Plecak",
+      "description": "Sortowanie i operacje na przedmiotach w torbach (NI).",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.0"
+    },
+    {
       "id": "hunter",
       "name": "Łowca",
       "description": "Oznaczanie wrogów i atakowanie w zasięgu (NI).",
