@@ -1,4 +1,4 @@
-// Depo+ 1.5.0 — legacy entry; depot features are now part of Stos+.
+// Depo+ 1.5.1 — legacy entry; depot features are now part of Stos+.
 GogatkiRuntime.register({id:'depo-plus',name:'Depo+',description:'Funkcje depozytu są teraz częścią Stos+.',start(){
 // Shared depot controller; embedded in Stos+ and retained by the legacy loader.
 'use strict';
@@ -114,7 +114,12 @@ function startDepoPlus({mount=null,onStatus=()=>{},onOpen=()=>{},onBusy=()=>{}}=
         let updates = null;
         const reply = packet && typeof packet === 'object' ? { t: packet.t, e: packet.e, w: packet.w, error: packet.error, alert: packet.alert, warning: packet.warning, ask: packet.ask } : null;
         try { if (packet?.item && typeof packet.item === 'object') updates = Object.entries(packet.item).map(([id, item]) => [id, item && { ...item }]); } catch {}
-        const previous = new Map((updates || []).map(([id, patch]) => { const numeric = Number(patch?.id ?? id); const baseline = readItem({id:numeric}, numeric); return [numeric, baseline?.loc ? baseline : (bagItems(true) || []).find(item => item.id === numeric) || cache.get(numeric)]; }));
+        // A depot-opening packet can contain thousands of previously unknown IDs.
+        // Snapshot the bag once, only for automatic g -> d transition detection.
+        // Looking up the entire bag separately for every unknown ID is quadratic.
+        const priorProfile = identity(), priorEngine = w.Engine;
+        const previous = updates?.length && state.autoMerge && priorEngine && !batch && priorProfile === profile && priorEngine === engine
+          ? new Map((bagItems(true) || []).map(item => [item.id, item])) : null;
         let result;
         try { result = Reflect.apply(original, this, args); }
         catch (error) { transfer?.reject(Error('Błąd odczytu odpowiedzi gry. Sprawdź ostatnią operację.')); throw error; }
@@ -131,7 +136,7 @@ function startDepoPlus({mount=null,onStatus=()=>{},onOpen=()=>{},onBusy=()=>{}}=
           }
           if (updates || packet?.depo !== undefined) schedule();
           observeTransfer(reply, updates);
-          queueDepositMerges(previous, updates);
+          if (priorProfile === profile && priorEngine === engine) queueDepositMerges(previous, updates);
         } catch (error) { console.warn('[Depo+] Dane:', error); }
         return result;
       }
@@ -378,8 +383,16 @@ function startDepoPlus({mount=null,onStatus=()=>{},onOpen=()=>{},onBusy=()=>{}}=
     }
     function updateOrganizer() {
       let range = null, items = [], problem = '';
-      try { range = currentRange(); items = depotItems().filter(item => coordinate(item.x) && coordinate(item.y)); }
+      try { range = currentRange(); }
       catch (error) { problem = error.message; }
+      for (const input of organizer.querySelectorAll('input,select')) input.disabled = !!batch || !!problem;
+      // Remember visited tab geometry, but build the item selector only on demand.
+      // A collapsed addon, the bag tab and closed details need no depot snapshot.
+      if (!organizer.open || !organizer.getClientRects().length) {
+        mergeDepotButton.disabled = sortButton.disabled = moveButton.disabled = true;
+        return;
+      }
+      if (!problem) items = depotItems().filter(item => coordinate(item.x) && coordinate(item.y));
       organizerInfo.textContent = problem || `Zakładka ${range.label}: ${range.xEnd - range.xStart} × ${range.yEnd - range.yStart}. Przedmiotów: ${items.filter(item => inRange(item, range)).length}.`;
       organizerInfo.dataset.warning = String(!!problem);
       const selected = moveItem.value, next = JSON.stringify([profile, range?.key, [...knownRanges.keys()], items.map(item => [item.id, item.name, item.x, item.y])]);
@@ -396,7 +409,6 @@ function startDepoPlus({mount=null,onStatus=()=>{},onOpen=()=>{},onBusy=()=>{}}=
         else if (range) { const first = list.find(item => inRange(item, range)); if (first) moveItem.value = String(first.id); }
       }
       if (range) { moveColumn.max = String(range.xEnd - range.xStart); moveRow.max = String(range.yEnd - range.yStart); }
-      for (const input of organizer.querySelectorAll('input,select')) input.disabled = !!batch || !!problem;
       mergeDepotButton.disabled = !!batch || !!problem || !items.some(item => inRange(item, range) && mergeInfo(item));
       sortButton.disabled = !!batch || !!problem || !items.some(item => inRange(item, range));
       moveButton.disabled = !!batch || !!problem || !items.length;
@@ -577,11 +589,14 @@ function startDepoPlus({mount=null,onStatus=()=>{},onOpen=()=>{},onBusy=()=>{}}=
       }
     }
     function queueDepositMerges(previous, updates) {
-      if (!state.autoMerge || !w.Engine || batch || !depotOpen()) return;
-      for (const [id, patch] of updates || []) {
-        const numeric = Number(patch?.id ?? id), before = previous.get(numeric);
-        const current = depotItems().find(item => item.id === numeric);
-        if (before?.loc === 'g' && current?.loc === 'd' && mergeInfo(current)) autoQueue.add(numeric);
+      if (!previous?.size || !state.autoMerge || !w.Engine || batch || !depotOpen()) return;
+      const candidates = (updates || []).filter(([id, patch]) => !patch?.del && previous.has(Number(patch?.id ?? id)));
+      // Initial depot contents are not deposits: do not scan the depot for them.
+      if (!candidates.length) return;
+      const currentItems = new Map(depotItems().map(item => [item.id, item]));
+      for (const [id, patch] of candidates) {
+        const numeric = Number(patch?.id ?? id), current = currentItems.get(numeric);
+        if (current?.loc === 'd' && mergeInfo(current)) autoQueue.add(numeric);
       }
       scheduleAutoMerge();
     }

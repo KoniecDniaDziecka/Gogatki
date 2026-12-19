@@ -84,11 +84,13 @@ let checks=0;
    assert.equal(await f.host.locator('main').evaluate(e=>e.scrollWidth>e.clientWidth),false);checks+=6;await f.done();
   }
   {
-   const f=await make({items:{1:stack(1,10,0),2:stack(2,20,1)},delay:100,stos:true});
+   const f=await make({items:{1:stack(1,10,0),2:stack(2,20,1)},noResponse:true,stos:true});
    await f.host.locator('.merge-depot').click();
    const main=f.page.locator('#gogatki-stos-plus');await main.getByRole('tab',{name:'Torba',exact:true}).click();
    const stop=main.getByRole('button',{name:'Stop',exact:true});assert.equal(await stop.isEnabled(),true);await stop.click();
-   await f.page.waitForTimeout(250);assert.equal(await f.page.evaluate(()=>test.requests.length),1);assert.equal(await stop.isDisabled(),true);
+   // Release the first response only after Stop, independent of browser timing.
+   await f.page.evaluate(()=>{test.live=0;test.parse({item:{1:{loc:'g',x:0,y:0}}})});
+   await f.page.waitForTimeout(300);assert.equal(await f.page.evaluate(()=>test.requests.length),1);assert.equal(await stop.isDisabled(),true);
    assert.equal(await f.page.evaluate(()=>saved['stos-plus:global:v1']?.automatic??true),true);checks+=4;await f.done();
   }
   {

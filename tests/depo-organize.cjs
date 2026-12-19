@@ -86,6 +86,7 @@ async function fixture(browser, options = {}) {
   if (options.dock) await page.locator('#gogatki-tile-dock .gogatki-dock-toggle').click(); else if(await page.locator('#gogatki-stos-plus .panel').evaluate(e=>e.classList.contains('collapsed')))await page.locator('#gogatki-stos-plus').getByRole('button',{name:'Stos+ — rozwiń lub zwiń'}).click();
   await page.locator('#gogatki-stos-plus').getByRole('tab',{name:'Depozyt',exact:true}).click();
   await host.locator('.organizer > summary').click();
+  await page.waitForFunction(()=>!!window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.organizer-info').textContent);
   const finished = async () => { await page.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.stop').hidden); };
   const sort = async (mode = 'name') => { await host.locator('.sort-by').selectOption(mode); await host.locator('.sort-tab').click(); await finished(); };
   const move = async (id, col, row) => { await host.locator('.move-item').selectOption(String(id)); await host.locator('.move-column').fill(String(col)); await host.locator('.move-row').fill(String(row)); await host.locator('.move-item-button').click(); await finished(); };
