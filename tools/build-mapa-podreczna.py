@@ -90,3 +90,6 @@ wrapper = r'''
 standalone = root / 'gogatki/standalone/mapa-podreczna.user.js'
 standalone.parent.mkdir(parents=True, exist_ok=True)
 standalone.write_text(header + wrapper + module + startup)
+
+from native_windows import integrate as integrate_native_windows
+integrate_native_windows(Path(__file__).resolve().parents[1] / 'gogatki/modules/mapa-podreczna.js')

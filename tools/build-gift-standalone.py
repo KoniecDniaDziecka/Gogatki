@@ -151,3 +151,6 @@ if '--check' in sys.argv:
 else:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(result)
+
+from native_windows import integrate as integrate_native_windows
+integrate_native_windows(Path(__file__).resolve().parents[1] / 'gogatki/modules/gift.js')

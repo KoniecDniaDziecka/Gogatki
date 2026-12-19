@@ -20,3 +20,6 @@ GogatkiRuntime.register({
     const document = window.document;
 '''+ '\n'.join(parts) + '\n  }\n});\n'
 (root / 'gogatki/modules/kupiec-plus.js').write_text(module)
+
+from native_windows import integrate as integrate_native_windows
+integrate_native_windows(Path(__file__).resolve().parents[1] / 'gogatki/modules/kupiec-plus.js')

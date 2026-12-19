@@ -110,7 +110,7 @@ async function testLoader(browser) {
   const page = await browser.newPage({viewport:{width:1100,height:800}});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><style>label,input,button{font-size:40px!important;color:pink!important} div{opacity:.8} label:after{content:"BAD"}</style></head><body></body></html>'}));
+  await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><style>label,input,button{font-size:13px!important;color:pink!important} div{opacity:.8} label:after{content:"BAD"}</style></head><body></body></html>'}));
   await page.goto('https://test-world.margonem.pl/');
   const setup=mode=>{
    window.test={messages:[],alerts:[],plays:0,parses:0};
@@ -131,7 +131,7 @@ async function testLoader(browser) {
   const send=packet=>page.evaluate(p=>test.packet(p),packet);
   const tick=async key=>{await page.locator(`#gogatki-alerts input[data-key="${key}"]`).evaluate(input=>input.click());};
   equal(await page.locator('#gogatki-alerts').count(),1,mode+' panel created');
-  equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#gogatki-alerts').shadowRoot.querySelector('label')).fontSize),'12px',mode+' styles isolated');
+  equal(await page.evaluate(()=>getComputedStyle(GogatkiWindows.root(document.querySelector('#gogatki-alerts')).querySelector('label')).fontSize),'13px',mode+' native windows inherit document/theme CSS');
   equal(await send({h:{exp:9900}}),42,mode+' parser return preserved');
   equal((await state()).messages, ['[color=red]Pozostało 3.2% do następnego levela[/color]'],mode+' 5% level warning');
   await send({h:{x:5}});
@@ -203,7 +203,7 @@ async function testLoader(browser) {
   equal([rect.width,rect.height],[31,31],mode+' real Gogatki launcher height');
   await page.locator('#gogatki-alerts .gear').click();
   rect=await page.locator('#gogatki-alerts').boundingBox();
-  await page.mouse.move(rect.x+40,rect.y+14);await page.mouse.down();await page.mouse.move(70,60,{steps:6});await page.mouse.up();
+  await page.mouse.move(rect.x+40,rect.y+14);await page.mouse.down();await page.mouse.move(70,5,{steps:6});await page.mouse.up();
   const moved=await page.locator('#gogatki-alerts').boundingBox();
   assert(moved.x<rect.x && moved.y<rect.y,mode+' drag works');checks++;
   await page.setViewportSize({width:320,height:400});

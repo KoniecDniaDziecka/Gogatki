@@ -86,11 +86,11 @@ if(require.main===module)(async()=>{
   const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Plecak/});assert.equal(await tile.count(),1);
   await tile.click();assert.equal(await host.getByRole('button',{name:'Sortuj',exact:true}).isVisible(),true);await tile.click();
   await page.evaluate(()=>{const frame=stats.frames.find(f=>f.id==='ml-backpack-panel');frame.style.display='block';document.body.append(frame)});
-  await page.waitForFunction(()=>!document.getElementById('gogatki-backpack').shadowRoot.querySelector('.panel').classList.contains('collapsed'));
+  await page.waitForFunction(()=>!GogatkiWindows.root(document.getElementById('gogatki-backpack')).querySelector('.panel').classList.contains('collapsed'));
   assert.equal(await host.locator('.native-settings .menu-option').count(),4,'Cached native openings keep the complete moved controls');
   assert.equal(await page.evaluate(()=>stats.frames.filter(n=>n.isConnected).length),0);
   await page.evaluate(()=>{const frame=stats.frames.find(f=>f.id==='ml-backpack-settings');frame.style.display='block';document.body.append(frame)});
-  await page.waitForFunction(()=>document.getElementById('gogatki-backpack').shadowRoot.querySelector('.configuration').open);
+  await page.waitForFunction(()=>GogatkiWindows.root(document.getElementById('gogatki-backpack')).querySelector('.configuration').open);
   assert.equal(await host.locator('.native-configuration input[type=checkbox]').count(),8);
   await page.evaluate(()=>{window.__gogatkiTileDock?.destroy();delete window.__gogatkiTileDock;window.__gogatkiBackpack.destroy()});
   assert.equal(await page.evaluate(()=>Engine.interface.showPopupMenu===originalMenu),true);
