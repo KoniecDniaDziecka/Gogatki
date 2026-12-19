@@ -12,8 +12,8 @@ async function fixture(browser, mode, initial, options={}) {
     await page.setContent('<style>body{background:#292c31;margin:0}</style>');
     await page.evaluate(({source,dockSource,mode,initial,options})=>{
         window.unsafeWindow=window;window.saved={automatic:true,toast:false,collapsed:true,...options.saved};
-        window.GM_getValue=(key,fallback)=>saved;
-        window.GM_setValue=(key,value)=>{saved=structuredClone(value);};
+        window.extraSaved={};window.GM_getValue=(key,fallback)=>key==='stos-plus:global:v1'?saved:extraSaved[key]??fallback;
+        window.GM_setValue=(key,value)=>{if(key==='stos-plus:global:v1')saved=structuredClone(value);else extraSaved[key]=structuredClone(value);};
         window.test={items:structuredClone(initial),requests:[],calls:0,options};
         const native=function(packet,extra){
             test.calls++;test.nativeThis=this;test.extra=extra;test.inputType=typeof packet;
@@ -202,8 +202,8 @@ const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mik
                 assert.equal(await p.evaluate(()=>window.__gogatkiItemMergeStandalone===window.__gogatkiStosPlus),true,'Standalone marker prevents duplicate automation');
                 await tile.click();
                 await p.waitForFunction(()=>!window.__gogatkiTileDock.isDocked(document.getElementById('gogatki-stos-plus')));
-                assert.equal(await f.host.locator('strong').textContent(),'Stos+');
-                assert.equal(await f.host.locator('main').isVisible(),true,'Dock opens settings');
+                assert.equal(await f.host.locator('strong').first().textContent(),'Stos+');
+                assert.equal(await f.host.locator('main').first().isVisible(),true,'Dock opens settings');
                 await tile.click();
                 await p.waitForFunction(()=>window.__gogatkiTileDock.isDocked(document.getElementById('gogatki-stos-plus')));
                 await p.evaluate(()=>{dispatchEvent(new Event('resize'));test.parse({item:structuredClone(test.items)});test.parse({item:{2:{loc:'g',x:2,y:0}}});});

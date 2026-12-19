@@ -6,7 +6,6 @@
     function createTileDock({onCleanup = () => {}} = {}) {
         const specs = [
             {id:'gogatki-stos-plus', name:'Stos+', control:'.gear', shadow:true, clickToOpen:true, icon:'stack'},
-            {id:'gogatki-depo-plus', name:'Depo+', control:'.gear', shadow:true, clickToOpen:true},
             {id:'standalone-free-gift', name:'Gift', gift:true},
             {id:'standalone-fullmetal', name:'Ulepa', control:'[data-min]'},
             {id:'gogatki-blogo-plus', name:'Błogo+', control:'.gear', shadow:true, clickToOpen:true, icon:'blessing'},

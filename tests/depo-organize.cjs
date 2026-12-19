@@ -2,7 +2,8 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/depo-plus.js'), 'utf8');
+const legacySource=fs.readFileSync(path.join(__dirname,'../gogatki/modules/depo-plus.js'),'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/stos-plus.js'), 'utf8');
 const dockSource = fs.readFileSync(path.join(__dirname, '../gogatki/dock.js'), 'utf8');
 const item = (id, name, x, y = 0, extra = {}) => ({ id, loc: 'd', cl: 9, tpl: id, name, x, y, stat: 'rarity=unique;lvl=100', ...extra });
 let checks = 0;
@@ -12,8 +13,8 @@ async function fixture(browser, options = {}) {
   const errors = [], external = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('request', r => external.push(r.url()));
   await page.setContent('<style>.depo{width:200px;height:80px}</style><div class="depo" id="depo"></div>');
-  await page.evaluate(({ options, source, dockSource }) => {
-    window.unsafeWindow = window; window.saved = options.saved || {};
+  await page.evaluate(({ options, source, dockSource, legacySource }) => {
+    window.unsafeWindow = window; window.saved = {'stos-plus:global:v1':{automatic:options.stos===true,toast:false},...options.saved};
     window.GM_getValue = (k, d) => saved[k] ?? d; window.GM_setValue = (k, v) => saved[k] = structuredClone(v);
     window.test = { items: structuredClone(options.items || {}), requests: [], active: 0, live: 0, maxLive: 0, options };
     const timeout = window.setTimeout.bind(window);
@@ -27,6 +28,8 @@ async function fixture(browser, options = {}) {
       return out;
     };
     test.depot = { getVisible: () => test.active, getDepoOpenTabs: () => ({ getSlotsDataToFindFirstFreeSlot: token => test.ranges[token] }), getDepoItemTable: table };
+    const setAmount=(it,n)=>({...it,stat:it.stat.replace(/((?:^|;)(?:amount|ammo)=)\d+/g,(_,p)=>p+n)});
+    const amount=it=>Number(/(?:^|;)(?:amount|ammo)=(\d+)/.exec(it?.stat||'')?.[1]||1);
     const native = function(packet, extra) {
       test.parserThis = this; test.parserExtra = extra;
       if (typeof packet === 'string') packet = JSON.parse(packet);
@@ -37,6 +40,8 @@ async function fixture(browser, options = {}) {
       return 42;
     };
     window.Engine = { hero: { d: { id: 100 } }, map: {}, items: { fetchLocationItems: loc => Object.values(test.items).filter(i => i.loc === loc).map(d => options.wrapped ? { d } : d), getItemById: id => test.items[id] && { d: test.items[id] } }, communication: { parseJSON: native }, depo: test.depot, lock: { check: () => !!test.battle } };
+    if(options.merge) Engine.heroEquipment={getFreeSlots:()=>options.freeSlots??10};
+    if(options.menus) Engine.interface={showPopupMenu:function(...args){test.menuThis=this;test.menuArgs=args;if(test.throwMenu)throw Error('Native menu error');return 42;}};
     if (options.noGeometry) delete Engine.depo.getDepoOpenTabs;
     if (options.si) { window.hero = { id: 100 }; window.g = { item: test.items, depo: { vis: true } }; window.parseInput = native; window.Engine = undefined; }
     test.parse = packet => Engine ? Engine.communication.parseJSON(packet) : parseInput(packet);
@@ -46,6 +51,20 @@ async function fixture(browser, options = {}) {
       const respond = () => {
         test.live--;
         if (options.reject) { test.parse({ e: 'error', w: 'Nie można przesunąć przedmiotu.' }); return; }
+        if(options.merge && q.startsWith('depo&get=')){
+          const id=Number(q.split('=')[1]);let x=0;while(Object.values(test.items).some(i=>i.loc==='g'&&i.x===x&&i.y===0))x++;
+          test.parse({item:{[id]:{loc:'g',x,y:0}}});return;
+        }
+        if(options.merge && q.startsWith('depo&put=')){
+          const p=new URLSearchParams(q),id=Number(p.get('put')),x=Number(p.get('x')),y=Number(p.get('y'));
+          if(Object.values(test.items).some(i=>i.loc==='d'&&i.x===x&&i.y===y))throw Error('Put onto occupied field');
+          test.parse({item:{[id]:{loc:'d',x,y}}});return;
+        }
+        if(options.merge && q.startsWith('moveitem&')){
+          const p=new URLSearchParams(q),a=test.items[p.get('id')],b=Object.values(test.items).find(i=>i.loc==='g'&&i.id!==a.id&&i.x===Number(p.get('x'))&&i.y===Number(p.get('y')));
+          if(!b)throw Error('Missing merge target');const n=Math.min(amount(a),Number(/(?:^|;)capacity=(\d+)/.exec(b.stat)[1])-amount(b));
+          test.parse({item:{[b.id]:setAmount(b,amount(b)+n),[a.id]:amount(a)===n?{del:1}:setAmount(a,amount(a)-n)}});return;
+        }
         if (!/^depo&move=\d+&x=\d+&y=\d+$/.test(q)) throw Error('Unexpected game operation: ' + q);
         const params = new URLSearchParams(q), id = Number(params.get('move')), x = Number(params.get('x')), y = Number(params.get('y'));
         assertMove(id, x, y);
@@ -58,24 +77,28 @@ async function fixture(browser, options = {}) {
       if (!test.ranges.some(r => x >= r.xStart && x < r.xEnd && y >= r.yStart && y < r.yEnd)) throw Error('Out of bounds');
       if (Object.values(test.items).some(i => i.loc === 'd' && Number(i.x) === x && Number(i.y) === y)) throw Error('Occupied destination');
     }
+    test.installLegacy=()=>new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',legacySource)({register:d=>d.start()},window,GM_getValue,GM_setValue);
+    if(options.legacy)test.installLegacy();
     new Function('GogatkiRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', source)({ register: d => d.start() }, window, GM_getValue, GM_setValue);
     if (options.dock) new Function('GogatkiDockRuntime', 'unsafeWindow', 'GM_getValue', 'GM_setValue', dockSource)({ register: d => window.__gogatkiTileDock = d.create() }, window, GM_getValue, GM_setValue);
-  }, { source, options, dockSource });
+  }, { source, options, dockSource, legacySource });
   const host = page.locator('#gogatki-depo-plus');
-  if (options.dock) await page.locator('#gogatki-tile-dock .gogatki-dock-toggle').click(); else await host.locator('.gear').click();
+  if (options.dock) await page.locator('#gogatki-tile-dock .gogatki-dock-toggle').click(); else if(await page.locator('#gogatki-stos-plus .panel').evaluate(e=>e.classList.contains('collapsed')))await page.locator('#gogatki-stos-plus').getByRole('button',{name:'Stos+ — rozwiń lub zwiń'}).click();
+  await page.locator('#gogatki-stos-plus').getByRole('tab',{name:'Depozyt',exact:true}).click();
   await host.locator('.organizer > summary').click();
-  const finished = async () => { await page.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.stop').hidden); };
+  const finished = async () => { await page.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.stop').hidden); };
   const sort = async (mode = 'name') => { await host.locator('.sort-by').selectOption(mode); await host.locator('.sort-tab').click(); await finished(); };
   const move = async (id, col, row) => { await host.locator('.move-item').selectOption(String(id)); await host.locator('.move-column').fill(String(col)); await host.locator('.move-row').fill(String(row)); await host.locator('.move-item-button').click(); await finished(); };
   return { page, host, sort, move, finished, async done() { assert.deepEqual(errors, []); assert.deepEqual(external, []); assert.ok(await page.evaluate(() => test.maxLive <= 1)); await page.close(); } };
 }
-(async () => {
+module.exports={fixture,item};
+if(require.main===module)(async () => {
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'], headless: true });
   try {
     {
       const f = await fixture(browser, { items: { 1: item(1, 'Zbroja', 3, 2), 2: item(2, 'Amulet', 1, 0), 3: item(3, 'Torba poza depo', 0, 0, { loc: 'g' }), 4: item(4, 'Inna zakładka', 4, 2) }, dock: true });
       assert.deepEqual(await f.page.evaluate(() => test.requests), []);
-      assert.equal(await f.host.locator('.panel').evaluate(e => e.getBoundingClientRect().width), 242);
+      assert.equal(await f.page.locator('#gogatki-stos-plus .panel').evaluate(e => e.getBoundingClientRect().width), 242);
       await f.sort();
       assert.deepEqual(await f.page.evaluate(() => [test.items[2].x, test.items[2].y, test.items[1].x, test.items[1].y, test.items[4].x, test.items[4].y]), [0, 0, 1, 0, 4, 2]);
       assert.match(await f.host.locator('.operation').textContent(), /posortowana/);
@@ -177,7 +200,7 @@ async function fixture(browser, options = {}) {
     }
     {
       const f = await fixture(browser, { items: { 1: item(1, 'B', 0), 2: item(2, 'A', 1) }, delay: 100, dock: true });
-      await f.host.locator('.sort-by').selectOption('name'); await f.host.locator('.sort-tab').click(); await f.host.locator('.gear').click();
+      await f.host.locator('.sort-by').selectOption('name'); await f.host.locator('.sort-tab').click(); await f.page.locator('#gogatki-tile-dock .gogatki-dock-toggle').click();
       await f.finished(); assert.deepEqual(await f.page.evaluate(() => [test.items[2].x, test.items[1].x]), [0, 1]);
       assert.equal(await f.page.locator('#gogatki-tile-dock .gogatki-dock-toggle').evaluate(e => e.getBoundingClientRect().width), 28);
       checks += 2; await f.done();

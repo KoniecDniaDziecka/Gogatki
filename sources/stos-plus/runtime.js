@@ -28,6 +28,9 @@
     const items = new Map(), deleted = new Set(), queue = new Set(), pending = new Set();
     let disposed = false, busy = false, epoch = 0, hook = null, host = null, root = null;
     let lastDepoAt = -Infinity, debounce = null, poll = null, toastTimer = null, toastHost = null;
+    let depotAddon = null;
+    let depotTab = false;
+    try { depotTab = GM_getValue('stos-plus:view:v1', 'bag') === 'depot'; } catch {}
     let status = 'Gotowy — oczekiwanie na przedmioty z depozytu.', identity = null;
     const heroId = () => String(page.Engine?.hero?.d?.id || page.hero?.id || '');
     function save() { try { GM_setValue(KEY, { ...state }); } catch { report('Nie udało się zapisać ustawień.'); } }
@@ -135,7 +138,7 @@
             const prev = items.get(id), current = { ...readEngineItem(id), ...prev, ...raw, id };
             deleted.delete(id); items.set(id, current);
             if (current.loc === 'd') lastDepoAt = Date.now();
-            if (state.automatic && current.loc === 'g' && (prev ? prev.loc === 'd' : depoOpen()) && info(current)) {
+            if (!page.__gogatkiDepoPlus?.isBagOperationBusy?.() && state.automatic && current.loc === 'g' && (prev ? prev.loc === 'd' : depoOpen()) && info(current)) {
                 queue.add(id); schedule();
             }
         }
@@ -194,8 +197,9 @@
         }
         if (!disposed && token === epoch) notify(count ? `Połączono stosy: ${count}.` : 'Nie ma czego łączyć.');
     }
-    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy; root.querySelector('.stop').disabled = !busy; } }
+    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy || !!depotAddon?.busy; root.querySelector('.stop').disabled = !busy && !depotAddon?.busy; } }
     async function run(manual) {
+        if (page.__gogatkiDepoPlus?.isBagOperationBusy?.()) { if (manual) report('Trwa łączenie w depozycie.'); else schedule(); return; }
         if (busy || disposed || !heroId() || (!manual && !state.automatic)) return;
         if (typeof page._g !== 'function') { report('Gra nie udostępnia teraz przenoszenia przedmiotów.'); return; }
         const token = epoch; busy = true; renderBusy();
@@ -255,12 +259,28 @@
             header{display:flex;align-items:center;height:28px;background:#252b31;cursor:move;touch-action:none}strong{flex:1;padding:0 7px;color:#12c9bd;font-weight:bold}
             button{background:#38566c;color:#c7d0d9;border:1px solid #6d879a;border-radius:3px;padding:4px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
             .gear{display:flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}
-            main{padding:8px}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
+            main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}.tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
             input:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
             .exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
         </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
-        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia działają też przy „Połącz wszystko”.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia obowiązują w torbie i depozycie.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        const main = root.querySelector('main'), bagView = doc.createElement('div'), depotView = doc.createElement('div');
+        bagView.className = 'bag-view'; bagView.setAttribute('role','tabpanel'); bagView.id='stos-bag-view';
+        while(main.firstChild) bagView.append(main.firstChild);
+        depotView.className='depot-view'; depotView.id='stos-depot-view'; depotView.setAttribute('role','tabpanel');
+        const tabs = doc.createElement('div'); tabs.className='tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Stos+ — torba i depozyt');
+        tabs.innerHTML='<button type="button" role="tab" data-view="bag" aria-controls="stos-bag-view">Torba</button><button type="button" role="tab" data-view="depot" aria-controls="stos-depot-view">Depozyt</button>';
+        function selectView(value) {
+            depotTab=value==='depot'; bagView.hidden=depotTab; depotView.hidden=!depotTab;
+            for(const button of tabs.querySelectorAll('button'))button.setAttribute('aria-selected',String((button.dataset.view==='depot')===depotTab));
+            try{GM_setValue('stos-plus:view:v1',depotTab?'depot':'bag')}catch{}
+            place();
+        }
+        for(const button of tabs.querySelectorAll('button'))button.addEventListener('click',()=>selectView(button.dataset.view));
+        main.append(tabs,bagView,depotView);
+        const openDepot=()=>{state.collapsed=false;selectView('depot');renderPanel();save()};
+        selectView(depotTab?'depot':'bag');
         const exclusions = root.querySelector('[data-exclusions]');
         exclusions.value = state.excludedNames;
         exclusions.addEventListener('input', () => {
@@ -278,7 +298,7 @@
             });
         }
         root.querySelector('.merge').addEventListener('click', () => { void run(true); });
-        root.querySelector('.stop').addEventListener('click', () => cancel());
+        root.querySelector('.stop').addEventListener('click', () => { cancel(); depotAddon?.stop(); });
         const gear = root.querySelector('.gear');
         gear.addEventListener('click', () => { state.collapsed = !state.collapsed; renderPanel(); save(); });
         gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; renderPanel(); save(); });
@@ -294,17 +314,18 @@
         });
         for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) header.addEventListener(type, () => { if (drag) { drag = null; save(); } });
         doc.body.append(host); renderPanel();
+        depotAddon = startDepoPlus({mount:depotView,onStatus:report,onOpen:openDepot,onBusy:renderBusy});
     }
     function tick() { if (!disposed) { attachParser(); mount(); } }
     function destroy(event) {
         if (disposed || event?.persisted) return;
-        disposed = true; cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
+        disposed = true; depotAddon?.destroy(); cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
         host?.remove(); toastHost?.remove(); items.clear(); deleted.clear();
         page.removeEventListener('resize', renderPanel); page.removeEventListener('pagehide', destroy);
         if (page[INSTANCE]?.destroy === destroy) delete page[INSTANCE];
         if (page[LEGACY_INSTANCE]?.destroy === destroy) delete page[LEGACY_INSTANCE];
     }
-    page[INSTANCE] = { destroy };
+    page[INSTANCE] = { destroy, get busy() { return busy; } };
     page[LEGACY_INSTANCE] = page[INSTANCE];
     page.addEventListener('resize', renderPanel); page.addEventListener('pagehide', destroy);
     tick();

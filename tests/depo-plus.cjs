@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/depo-plus.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/stos-plus.js'), 'utf8');
 const dockSource = fs.readFileSync(path.join(__dirname, '../gogatki/dock.js'), 'utf8');
 const stosSource = fs.readFileSync(path.join(__dirname, '../gogatki/modules/stos-plus.js'), 'utf8');
 const item = (id, name, x, stat = 'rarity=unique;lvl=100', extra = {}) => ({ id, loc: 'd', cl: 9, tpl: 10, name, x, y: 0, stat, ...extra });
@@ -22,7 +22,7 @@ async function fixture(browser, mode, options = {}) {
   page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(request.url()));
   await page.setContent('<style>.depo{width:200px;height:100px}</style><div class="depo" id="depo"><div class="card active"><span class="number">1</span></div></div>');
   await page.evaluate(({ mode, options, initial, source, dockSource, stosSource }) => {
-    window.unsafeWindow = window; window.saved = {}; window.test = { items: structuredClone(options.initial || initial), gameRequests: [], writes: [] };
+    window.unsafeWindow = window; window.saved = {'stos-plus:global:v1':{automatic:options.stos===true,toast:false,collapsed:true}}; window.test = { items: structuredClone(options.initial || initial), gameRequests: [], writes: [] };
     window.GM_getValue = (key, fallback) => saved[key] ?? fallback;
     window.GM_setValue = (key, value) => { saved[key] = structuredClone(value); test.writes.push(key); };
     test.inFlight = 0; test.maxInFlight = 0;
@@ -79,7 +79,7 @@ async function fixture(browser, mode, options = {}) {
   }, { mode, options, initial, source, dockSource, stosSource });
   const host = page.locator('#gogatki-depo-plus');
   return { page, host, group: name => host.locator('.results details').filter({ has: page.locator('.item-name').filter({ hasText: new RegExp('^' + name + '$') }) }),
-    async open() { await host.getByRole('button', { name: 'Depo+ — rozwiń lub zwiń' }).click(); },
+    async open() { const main=page.locator('#gogatki-stos-plus');if(await main.locator('.panel').evaluate(e=>e.classList.contains('collapsed')))await main.getByRole('button',{name:'Stos+ — rozwiń lub zwiń'}).click();await main.getByRole('tab',{name:'Depozyt',exact:true}).click();await page.evaluate(()=>test.writes=[]); },
     async scan() { await host.getByRole('button', { name: 'Szukaj duplikatów', exact: true }).click(); },
     async done() { await page.evaluate(() => dispatchEvent(new Event('pagehide'))); assert.deepEqual(errors, []); assert.deepEqual(requests, []); const sent = await page.evaluate(() => test.gameRequests); if (!options.withdraw) assert.deepEqual(sent, []); else assert(sent.every(query => /^depo&get=\d+$/.test(query) || options.stos && query.startsWith('moveitem&'))); await page.close(); }
   };
@@ -106,44 +106,44 @@ async function fixture(browser, mode, options = {}) {
       await f.host.getByRole('searchbox').fill('');
       const semantics = await p.evaluate(() => { const owner = window.Engine?.communication || window; return [test.parse(JSON.stringify({ item: { 2: { loc: 'g' } } }), 'kept'), test.nativeThis === owner, test.extra, test.inputType]; });
       assert.deepEqual(semantics, [42, true, 'kept', 'string']);
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.results details .count').textContent === '2 poz.');
+      await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.results details .count').textContent === '2 poz.');
       assert.equal(await f.group('Pierścień').locator('.count').textContent(), '2 poz.');
       await p.evaluate(() => test.parse({ item: { 3: { del: 1 }, 5: { stat: 'amount=1;capacity=100' } } }));
-      await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pierścień'));
+      await p.waitForFunction(() => ![...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pierścień'));
       assert((await f.group('Mikstura').textContent()).includes('Łącznie w depo: 6 szt.'));
       assert.equal(await p.evaluate(() => { try { test.parse({ item: { 4: { del: 1 } } }, 'throw'); return false; } catch (e) { return e.message === 'Native parser failure'; } }), true);
       await p.evaluate(() => test.install()); assert.equal(await f.host.count(), 1);
       await f.host.getByLabel('Tylko identyczne właściwości').check();
-      await p.evaluate(() => { __gogatkiDepoPlus.destroy(); test.install(); });
+      await p.evaluate(() => { __gogatkiStosPlus.destroy(); test.install(); }); await f.open();
       assert.equal(await f.host.getByLabel('Tylko identyczne właściwości').isChecked(), true, 'Global settings survive a restart');
       assert.equal(await f.host.locator('.results details').count(), 0, 'Inventory results are never persisted');
       await f.scan();
       await p.evaluate(() => { (window.Engine?.hero.d || window.hero).id = 101; });
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details').length === 0);
+      await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.results details').length === 0);
       await f.scan();
       await p.evaluate(() => { document.getElementById('depo').style.display = 'none'; if (window.g) g.depo.vis = false; });
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.scan').disabled);
+      await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.scan').disabled);
       assert.equal(await f.host.locator('.results details').count(), 0, 'Closed depot clears stale visible results');
       await p.evaluate(() => { document.getElementById('depo').style.display = ''; document.getElementById('depo').classList.add('depo-clan'); if (window.g) g.depo.vis = true; });
       await p.waitForTimeout(1100);
       assert(await f.host.getByRole('button', { name: 'Szukaj duplikatów' }).isDisabled(), 'Clan depot cannot mix with personal depot');
-      await p.evaluate(() => __gogatkiDepoPlus.destroy());
+      await p.evaluate(() => __gogatkiStosPlus.destroy());
       assert.equal(await p.evaluate(() => (window.Engine?.communication.parseJSON || window.parseInput) === test.native), true);
       checks += 22; await f.done();
     }
     {
       const f = await fixture(browser, 'NI', { dock: true }), p = f.page;
-      const tile = p.locator('[data-gogatki-dock-item="gogatki-depo-plus"]'); await tile.waitFor();
+      const tile = p.locator('[data-gogatki-dock-item="gogatki-stos-plus"]'); await tile.waitFor();
       assert.deepEqual(await tile.evaluate(node => [node.offsetWidth, node.offsetHeight]), [28, 28]);
       assert.equal(await tile.locator('svg').count(), 1);
-      await tile.click(); await f.scan(); assert.equal(await f.host.locator('.results details').count(), 3);
-      await tile.click(); assert(await p.evaluate(() => __gogatkiTileDock.isDocked(document.getElementById('gogatki-depo-plus'))));
+      await tile.click(); await f.open(); await f.scan(); assert.equal(await f.host.locator('.results details').count(), 3);
+      await tile.click(); assert(await p.evaluate(() => __gogatkiTileDock.isDocked(document.getElementById('gogatki-stos-plus'))));
       await p.evaluate(() => test.parse({ item: { 2: { del: 1 }, 3: { del: 1 } } }));
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details').length === 2);
+      await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.results details').length === 2);
       await tile.click();
       await p.setViewportSize({ width: 350, height: 360 });
-      await p.waitForFunction(() => { const r = document.getElementById('gogatki-depo-plus').getBoundingClientRect(); return r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; });
-      const bounds = await f.host.boundingBox(); assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 350 && bounds.y + bounds.height <= 360);
+      await p.waitForFunction(() => { const r = document.getElementById('gogatki-stos-plus').getBoundingClientRect(); return r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; });
+      const bounds = await p.locator('#gogatki-stos-plus').boundingBox(); assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 350 && bounds.y + bounds.height <= 360);
       // An authoritative empty collection must replace, rather than reuse, old cached data.
       await p.evaluate(() => { test.items = {}; }); await f.scan();
       assert.equal(await f.host.locator('.results details').count(), 0);
@@ -185,17 +185,17 @@ async function fixture(browser, mode, options = {}) {
       await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
       assert.equal(await f.host.locator('.results details').count(), 3, 'Filter excludes full stacks and nonmergeable duplicate types');
       await p.evaluate(({ a, b }) => test.parse({ item: { [a]: { stat: 'amount=50;capacity=100' }, [b]: { stat: 'amount=50;capacity=100' } } }), { a: ids['Pełne'][0], b: ids['Pełne'][1] });
-      await p.waitForFunction(() => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pełne'));
+      await p.waitForFunction(() => [...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pełne'));
       assert.equal(await f.host.locator('.results details').count(), 4, 'Capacity/quantity updates recalculate merge candidates');
       await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=100;capacity=100' } } }), ids['Pasujące'][0]);
-      await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pasujące'));
+      await p.waitForFunction(() => ![...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pasujące'));
       await p.evaluate(() => { saved['stos-plus:global:v1'] = { excludedNames: 'Zwój Czerwonego Smoka', exclusionDefaultsVersion: 1 }; });
-      await p.waitForFunction(() => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Zwój zbiega'));
+      await p.waitForFunction(() => [...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Zwój zbiega'));
       assert.equal(await f.group('Zwój zbiega').locator('.merge-note').getAttribute('data-mergeable'), 'true', 'Intentional removal from Stos+ exclusions is respected');
       await p.evaluate(() => { saved['stos-plus:global:v1'] = { excludedNames: 'Zwój Czerwonego Smoka\nSTRZAŁY', exclusionDefaultsVersion: 1 }; });
-      await p.waitForFunction(() => ![...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Strzały'));
+      await p.waitForFunction(() => ![...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Strzały'));
       assert(await p.evaluate(() => test.writes.every(key => key === 'depo-plus:global:v1')), 'Finder never changes Stos+ settings');
-      await p.evaluate(() => { __gogatkiDepoPlus.destroy(); test.install(); });
+      await p.evaluate(() => { __gogatkiStosPlus.destroy(); test.install(); }); await f.open();
       assert(await f.host.getByLabel('Tylko do połączenia', { exact: true }).isChecked(), 'Merge-only filter survives restart');
       await f.scan();
       assert.equal(await f.group('Strzały').count(), 0);
@@ -207,7 +207,7 @@ async function fixture(browser, mode, options = {}) {
         await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click();
         assert.deepEqual(await p.evaluate(() => test.gameRequests), [], 'Left click expands without withdrawing');
         await f.group('Mikstura').locator('summary').click({ button: 'right' });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
         assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=4', 'depo&get=5']);
         assert.equal(await p.evaluate(() => test.maxInFlight), 1, 'Only one withdrawal awaits confirmation');
         assert.deepEqual(await p.evaluate(() => [test.items[4].loc, test.items[5].loc, test.items[1].loc]), ['g', 'g', 'd']);
@@ -218,7 +218,7 @@ async function fixture(browser, mode, options = {}) {
         const f = await fixture(browser, mode, { withdraw: true }), p = f.page;
         await f.open(); await f.scan(); await f.host.getByLabel('Tylko identyczne właściwości').check();
         await f.group('Pierścień').locator('summary').click({ button: 'right' });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
         assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=1', 'depo&get=2']);
         assert.equal(await p.evaluate(() => test.items[3].loc), 'd', 'Exact filter does not withdraw another upgrade/binding variant');
         checks += 2; await f.done();
@@ -228,7 +228,7 @@ async function fixture(browser, mode, options = {}) {
         const f = await fixture(browser, mode, { withdraw: true, initial: data }), p = f.page;
         await f.open(); await f.scan(); await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
         await f.group('Stos').locator('summary').click({ button: 'right' });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
         assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=2', 'depo&get=3']);
         assert.equal(await p.evaluate(() => test.items[1].loc), 'd', 'Merge-only withdrawal leaves full stacks in the depot');
         checks += 2; await f.done();
@@ -236,7 +236,7 @@ async function fixture(browser, mode, options = {}) {
       for (const options of [{ rejectAfter: 0 }, { rejectAfter: 1 }, { noResponse: true, fastTimeout: true }]) {
         const f = await fixture(browser, mode, { withdraw: true, ...options }), p = f.page;
         await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.stop').hidden);
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.stop').hidden);
         const count = await p.evaluate(() => test.gameRequests.length);
         assert.equal(count, options.rejectAfter === 1 ? 2 : 1, 'Rejection/timeout stops without repeating an uncertain request');
         assert.match(await f.host.locator('.operation').textContent(), options.noResponse ? /Brak potwierdzenia/ : /Brak miejsca/);
@@ -260,7 +260,7 @@ async function fixture(browser, mode, options = {}) {
         const data = { ...initial, 90: item(90, 'Mikstura', 90, 'amount=50;capacity=100', { loc: 'g', cl: 16, tpl: 20 }) };
         const f = await fixture(browser, mode, { withdraw: true, directMerge: true, mutate: true, initial: data }), p = f.page;
         await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
         assert.equal(await p.evaluate(() => test.items[90].stat), 'amount=65;capacity=100');
         assert.equal(await p.evaluate(() => test.gameRequests.length), 2, 'Direct server merges count as confirmed withdrawals');
         checks += 2; await f.done();
@@ -269,7 +269,7 @@ async function fixture(browser, mode, options = {}) {
         const data = { ...initial, 90: item(90, 'Mikstura', 90, 'amount=50;capacity=100', { loc: 'g', cl: 16, tpl: 20 }) };
         const f = await fixture(browser, mode, { withdraw: true, stos: true, responseDelay: 350, initial: data }), p = f.page;
         await f.open(); await f.scan(); await f.group('Mikstura').locator('summary').click({ button: 'right' });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
         await p.waitForFunction(() => test.gameRequests.some(query => query.startsWith('moveitem&')));
         assert.equal(await p.evaluate(() => Object.values(test.items).filter(item => item.loc === 'g' && item.name === 'Mikstura').reduce((n, item) => n + Number(/amount=(\d+)/.exec(item.stat)[1]), 0)), 65);
         assert.equal(await p.evaluate(() => test.gameRequests.filter(query => query.startsWith('depo&get=')).length), 2);
@@ -279,11 +279,11 @@ async function fixture(browser, mode, options = {}) {
         const f = await fixture(browser, mode, { withdraw: true }), p = f.page;
         await f.open(); await f.scan();
         await p.evaluate(() => {
-          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
+          const row = [...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.results details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         });
-        await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
+        await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 2/2.');
         assert.equal(await p.evaluate(() => test.gameRequests.length), 2, 'Repeated right click cannot start overlapping queues');
         checks++; await f.done();
       }
@@ -292,7 +292,7 @@ async function fixture(browser, mode, options = {}) {
         await f.open(); await f.scan();
         await p.evaluate(() => {
           (window.Engine?.hero.d || window.hero).id++;
-          const row = [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.results details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
+          const row = [...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.results details')].find(row => row.querySelector('.item-name').textContent === 'Mikstura');
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         });
         assert.deepEqual(await p.evaluate(() => test.gameRequests), [], 'A stale row from another character cannot initiate withdrawals');
@@ -333,7 +333,7 @@ async function fixture(browser, mode, options = {}) {
       await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
       assert.equal(await f.host.locator('.results details').count(), 2, 'Merge-only filter includes depot-to-bag matches');
       const expectVisible = async visible => {
-        await p.waitForFunction(value => [...document.getElementById('gogatki-depo-plus').shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pojedynczy') === value, visible);
+        await p.waitForFunction(value => [...window.__gogatkiDepoPlus.host.shadowRoot.querySelectorAll('.item-name')].some(node => node.textContent === 'Pojedynczy') === value, visible);
       };
       await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=100;capacity=100' } } }), ids['Pojedynczy'].g); await expectVisible(false);
       await p.evaluate(id => test.parse({ item: { [id]: { stat: 'amount=30;capacity=100' } } }), ids['Pojedynczy'].g); await expectVisible(true);
@@ -352,7 +352,7 @@ async function fixture(browser, mode, options = {}) {
       const f = await fixture(browser, mode, { initial: dataset, withdraw: true }), p = f.page;
       await f.open(); await f.scan(); await f.host.getByLabel('Tylko do połączenia', { exact: true }).check();
       await f.group('Dopasowany').locator('summary').click({ button: 'right' });
-      await p.waitForFunction(() => document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 1/1.');
+      await p.waitForFunction(() => window.__gogatkiDepoPlus.host.shadowRoot.querySelector('.operation').textContent === 'Wyjęto: 1/1.');
       assert.deepEqual(await p.evaluate(() => test.gameRequests), ['depo&get=101'], 'Bag matches are never included in the depot withdrawal queue');
       assert.equal(await p.evaluate(() => test.items[201].loc), 'g');
       assert.equal(await f.host.locator('.results details').count(), 0, 'Bag-only duplicates disappear from the depot finder');
