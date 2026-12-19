@@ -28,6 +28,7 @@
     const items = new Map(), deleted = new Set(), queue = new Set(), pending = new Set();
     let disposed = false, busy = false, epoch = 0, hook = null, host = null, root = null;
     let lastDepoAt = -Infinity, debounce = null, poll = null, toastTimer = null, toastHost = null;
+    let depotSearch = null;
     let status = 'Gotowy — oczekiwanie na przedmioty z depozytu.', identity = null;
     const heroId = () => String(page.Engine?.hero?.d?.id || page.hero?.id || '');
     function save() { try { GM_setValue(KEY, { ...state }); } catch { report('Nie udało się zapisać ustawień.'); } }
@@ -103,7 +104,7 @@
     }
     function inspectBags() {
         // Ręczny, lokalny odczyt. Nie wysyła poleceń do gry ani nie przenosi przedmiotów.
-        const snapshot = { schema: 1, version: '1.3.0', interface: page.Engine ? 'NI' : 'SI',
+        const snapshot = { schema: 1, version: '1.4.0', interface: page.Engine ? 'NI' : 'SI',
             createdAt: new Date().toISOString(), excludedNames: [...excludedNames], sources: {} };
         const ids = new Set();
         const scalarStats = value => value && typeof value === 'object'
@@ -167,7 +168,7 @@
     function onPacket(data) {
         if (disposed) return;
         const nextId = heroId();
-        if (identity && nextId && identity !== nextId) { cancel('Zmieniono postać.'); items.clear(); deleted.clear(); lastDepoAt = -Infinity; }
+        if (identity && nextId && identity !== nextId) { cancel('Zmieniono postać.'); items.clear(); deleted.clear(); lastDepoAt = -Infinity; depotSearch?.reset(); }
         if (nextId) identity = nextId;
         if (data.depo !== undefined) lastDepoAt = Date.now();
         for (const [key, raw] of Object.entries(data.item || {})) {
@@ -181,6 +182,7 @@
                 queue.add(id); schedule();
             }
         }
+        if (data.depo !== undefined || Object.keys(data.item || {}).length) depotSearch?.changed();
     }
     async function moveOnto(source, target, token) {
         if (disposed || token !== epoch || typeof page._g !== 'function') return false;
@@ -285,7 +287,7 @@
         host.style.setProperty('--tile', tile + 'px');
         root.querySelector('.panel').classList.toggle('collapsed', state.collapsed);
         root.querySelector('.gear').setAttribute('aria-expanded', String(!state.collapsed));
-        report(status); renderBusy(); place();
+        report(status); renderBusy(); place(); depotSearch?.resumed();
     }
     function mount() {
         if (host || !doc.body) return;
@@ -298,12 +300,31 @@
             header{display:flex;align-items:center;height:28px;background:#252b31;cursor:move;touch-action:none}strong{flex:1;padding:0 7px;color:#12c9bd;font-weight:bold}
             button{background:#38566c;color:#c7d0d9;border:1px solid #6d879a;border-radius:3px;padding:4px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
             .gear{display:flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}
-            main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
-            input:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
+            main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
+            input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
             .bag-report{width:100%;margin-top:6px}.exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
+            .tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}.depot-search{margin:0;padding:0}.depot-search>summary{color:#12c9bd;cursor:pointer;margin-bottom:8px}.depot-scan{width:100%;margin-bottom:8px}.depot-query{display:block}.depot-query input{display:block;appearance:auto;width:100%;min-width:0;margin-top:4px;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}.depot-group{border-top:1px solid #668298;padding:6px 0}.depot-group summary{cursor:pointer;overflow-wrap:anywhere}.depot-group summary>span{display:block}.depot-note{font-size:11px;color:#b1c0cb}.depot-note[data-match=true]{color:#12c9bd}.depot-group ul{padding-left:17px;font-size:11px;color:#b1c0cb}.depot-group li{margin:4px 0}.depot-results>button{width:100%}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
         </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
-        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia obowiązują w torbach.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia dotyczą łączenia i porównania stosów.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
+        const main = root.querySelector('main'), bagView = doc.createElement('div'), depotView = doc.createElement('div');
+        bagView.id='stos-bag-view';bagView.setAttribute('role','tabpanel');bagView.setAttribute('aria-labelledby','stos-tab-bag');
+        depotView.id='stos-depot-view';depotView.setAttribute('role','tabpanel');depotView.setAttribute('aria-labelledby','stos-tab-depot');
+        while(main.firstChild) bagView.append(main.firstChild);
+        const tabs = doc.createElement('div');tabs.className='tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Stos+');
+        tabs.innerHTML='<button type="button" role="tab" id="stos-tab-bag" data-view="bag" aria-controls="stos-bag-view">Torby</button><button type="button" role="tab" id="stos-tab-depot" data-view="depot" aria-controls="stos-depot-view">Depozyt</button>';
+        main.append(tabs,bagView,depotView);
+        function selectView(value) {
+            depotView.hidden=value!=='depot';bagView.hidden=!depotView.hidden;
+            for(const button of tabs.querySelectorAll('button'))button.setAttribute('aria-selected',String(button.dataset.view===value));
+            depotSearch?.resumed();place();
+        }
+        for(const button of tabs.querySelectorAll('button'))button.addEventListener('click',()=>{
+            selectView(button.dataset.view);
+            try{GM_setValue('stos-plus:view:v1',button.dataset.view);}catch{}
+        });
+        let initialView='bag';try{if(GM_getValue('stos-plus:view:v1','bag')==='depot')initialView='depot';}catch{}
+        selectView(initialView);
         const exclusions = root.querySelector('[data-exclusions]');
         exclusions.value = state.excludedNames;
         exclusions.addEventListener('input', () => {
@@ -311,8 +332,9 @@
             excludedNames = new Set(state.excludedNames.split(/\r?\n/).map(normalizeName).filter(Boolean));
             cancel('Lista wykluczeń zapisana.');
             save();
+            depotSearch?.changed();
         });
-        for (const input of root.querySelectorAll('input')) {
+        for (const input of root.querySelectorAll('input[data-option]')) {
             input.checked = state[input.dataset.option];
             input.addEventListener('change', () => {
                 state[input.dataset.option] = input.checked;
@@ -326,6 +348,8 @@
         bagReport.title = 'Zapisuje lokalny raport zawartości toreb; nie łączy ani nie przenosi przedmiotów.';
         root.querySelector('.actions').after(bagReport);
         bagReport.addEventListener('click', () => { try { inspectBags(); } catch { report('Nie udało się zapisać raportu toreb.'); } });
+        depotSearch = createStosDepotSearch({page, mount:depotView, bagItems, cachedItems:()=>items,
+            deleted, info, statsOf, normalizeName, isExcluded, isCollapsed:()=>state.collapsed || depotView.hidden, place});
         const gear = root.querySelector('.gear');
         gear.addEventListener('click', () => { state.collapsed = !state.collapsed; renderPanel(); save(); });
         gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; renderPanel(); save(); });
@@ -345,7 +369,7 @@
     function tick() { if (!disposed) { attachParser(); mount(); } }
     function destroy(event) {
         if (disposed || event?.persisted) return;
-        disposed = true; cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
+        disposed = true; depotSearch?.destroy(); cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
         host?.remove(); toastHost?.remove(); items.clear(); deleted.clear();
         page.removeEventListener('resize', renderPanel); page.removeEventListener('pagehide', destroy);
         if (page[INSTANCE]?.destroy === destroy) delete page[INSTANCE];

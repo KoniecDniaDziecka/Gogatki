@@ -55,7 +55,8 @@ async function fixture(browser, mode, initial, options={}) {
     }};
 }
 const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mikstura',stat:`amount=${amount};capacity=100;bind=1`,...extra});
-(async()=>{
+module.exports={fixture,item};
+if(require.main===module)(async()=>{
     const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
     try{
         for(const mode of ['NI','SI']){
@@ -66,7 +67,7 @@ const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mik
                     3:item(3,10,'d',{tpl:40,name:'Torba testowa',cl:24,stat:'bag=24'})
                 }),p=f.page;
                 await f.open();
-                assert.equal(await f.host.getByRole('tab').count(),0,'Stos+ no longer embeds depot tabs');
+                assert.equal(await f.host.getByRole('tab').count(),2,'Bag controls and read-only depot search have separate tabs');
                 assert.equal(await p.evaluate(()=>window.__gogatkiDepoPlus),undefined,'Stos+ does not start a depot controller');
                 await p.evaluate(()=>{if(window.Engine)Engine.items.test=()=>({items:test.items});});
                 const before=await p.evaluate(()=>structuredClone(test.items));
@@ -76,7 +77,7 @@ const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mik
                 assert.equal(download.suggestedFilename(),'stos-plus-torby.json');
                 const snapshot=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
                 const all=snapshot.sources[mode==='NI'?'engineAll':'legacy'];
-                assert.equal(snapshot.version,'1.3.0');
+                assert.equal(snapshot.version,'1.4.0');
                 assert.equal(all.items.find(i=>Number(i.id)===1).excludedByName,true);
                 const special=all.items.find(i=>Number(i.id)===2);
                 assert.equal(special.loc,'fixture-special-bag');
