@@ -2,6 +2,12 @@
   "schemaVersion": 1,
   "modules": [
     {
+      "id": "dymek-plus",
+      "name": "Dymek+",
+      "description": "Ekwipunek i jego moc w dymku postaci (NI).",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/dymek-plus.js?v=1.0.0"
+    },
+    {
       "id": "stos-plus",
       "name": "Stos+",
       "description": "Łączenie stosów w torbach, wyszukiwanie w depozycie i porównanie stosów.",
