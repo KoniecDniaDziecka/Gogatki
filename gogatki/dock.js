@@ -22,8 +22,7 @@
             {id:'wolacz-global-panel', name:'Wołacz Kolosy', control:'[aria-label="Uchwyt do przesuwania przycisku"]', icon:'megaphone'},
             {id:'pvp-clan-notificator', name:'PVP Info', control:'[data-settings]'},
             {id:'spell-trigger-standalone', name:'Strategy', control:'.strategy-control', shadow:true, activeControl:true, toggleOnly:true, activeLabel:'okno kolejki', icon:'bolt'},
-            {id:'wild-hunt-standalone', name:'Better X', control:'#gear', shadow:true, clickToOpen:true},
-            {id:'gogatki-hunter', name:'Hunter+', control:'.gear', shadow:true, clickToOpen:true},
+            {id:'wild-hunt-standalone', name:'Hunter+', control:'#gear', shadow:true, clickToOpen:true, doubleClickEvent:'gogatki:toggle-auto-attack', pinWhenAuto:true},
             {id:'anty-x', name:'Anty X', control:'.gear', shadow:true, clickToOpen:true},
             {id:'emergency-item-standalone', name:'Auto TP', control:'.gear', shadow:true},
             {id:'gogatki-auto-otchlan', name:'Otchłań+', control:'.control', shadow:true, clickToOpen:true},
@@ -62,14 +61,16 @@
             .grip{display:flex;align-items:center;justify-content:center;flex:none;width:18px;height:28px;padding:0;border:0;border-radius:3px;background:#252b31;color:#b1c0cb;cursor:move;touch-action:none}
             .grip:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
             .items{display:flex;align-items:flex-start;gap:4px;min-width:0;min-height:0}
+            .persistent-tiles{display:flex;align-items:center;gap:4px}
             .gift-slot{display:flex;align-items:center;justify-content:center;flex:none;width:var(--gift-size,28px);height:28px;transform:translateY(var(--gift-offset,0px));overflow:visible}
             .tiles{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;min-height:0;max-width:calc(var(--tiles-max-width,calc(100vw - 54px)) - var(--gift-space,0px));max-height:var(--tiles-max-height,calc(100vh - 20px));overflow:auto}
-            .gift-slot[hidden],.tiles[hidden]{display:none!important}
+            .gift-slot[hidden],.tiles[hidden],.persistent-tiles[hidden]{display:none!important}
             :host([data-direction="left"]) .bar{flex-direction:row-reverse}
             :host([data-orientation="vertical"]) .bar{flex-direction:column;align-items:center}
             :host([data-orientation="vertical"]) .grip{width:28px;height:18px}
             :host([data-orientation="vertical"]) .grip svg{transform:rotate(90deg)}
             :host([data-orientation="vertical"]) .items{flex-direction:column;align-items:center}
+            :host([data-orientation="vertical"]) .persistent-tiles{flex-direction:column}
             :host([data-orientation="vertical"]) .gift-slot{width:28px;height:var(--gift-size,28px);transform:translateX(var(--gift-offset,0px))}
             :host([data-orientation="vertical"][data-direction="up"]) .bar{flex-direction:column-reverse}
             :host([data-orientation="vertical"]) .tiles{flex-direction:column;flex-wrap:nowrap;max-width:var(--tiles-max-width,calc(100vw - 26px));max-height:calc(var(--tiles-max-height,calc(100vh - 56px)) - var(--gift-space,0px))}
@@ -77,7 +78,7 @@
             :host([data-collapsed="true"]) .grip{width:var(--tile,28px);height:var(--tile,28px);color:#12c9bd;cursor:pointer}
             :host([data-collapsed="true"]) .grip svg{transform:none}
             slot{display:contents}
-        </style><div class="bar"><button class="grip" type="button" aria-label="Przesuń pasek zwiniętych dodatków" title="Przeciągnij pasek. Strzałki przesuwają go o 10 px."><svg viewBox="0 0 12 18" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="8" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="8" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="8" cy="14" r="1"/></svg></button><div class="items" id="gogatki-dock-tiles"><div class="gift-slot" hidden><slot name="gift"></slot></div><div class="tiles"><slot></slot></div></div></div>`;
+        </style><div class="bar"><button class="grip" type="button" aria-label="Przesuń pasek zwiniętych dodatków" title="Przeciągnij pasek. Strzałki przesuwają go o 10 px."><svg viewBox="0 0 12 18" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="8" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="8" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="8" cy="14" r="1"/></svg></button><div class="items" id="gogatki-dock-tiles"><div class="gift-slot" hidden><slot name="gift"></slot></div><div class="tiles"><slot></slot></div></div><div class="persistent-tiles" hidden><slot name="persistent"></slot></div></div>`;
         // Slotted light-DOM panels retain their existing scoped game styles.
         const style = document.createElement('style');
         style.textContent = `
@@ -92,9 +93,22 @@
             :root #gogatki-tile-dock > .gogatki-dock-toggle::before,:root #gogatki-tile-dock > .gogatki-dock-toggle::after{content:none!important;display:none!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle svg{display:block!important;width:18px!important;height:18px!important;color:#12c9bd!important;pointer-events:none!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="false"] svg{color:#74838d!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-auto-attack="true"]{border-color:#ff5964!important;background:#402429!important;color:#ff3b45!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-auto-attack="true"] svg{color:#ff3b45!important}
         `;
         const giftSlot = root.querySelector('.gift-slot');
         const otherTiles = root.querySelector('.tiles');
+        const persistentTiles = root.querySelector('.persistent-tiles');
+        function updatePersistentTiles() {
+            let visible = false;
+            for (const entry of entries.values()) {
+                if (!entry.button) continue;
+                const pinned = collapsed && entry.spec.pinWhenAuto && entry.node.dataset.autoAttack === 'true';
+                if (pinned) { entry.button.slot = 'persistent'; visible = true; }
+                else entry.button.removeAttribute('slot');
+            }
+            persistentTiles.hidden = !visible;
+        }
         let frame = 0, disposed = false, observer = null, resize = null;
         function destroy() {
             if (disposed) return;
@@ -102,7 +116,7 @@
             if (migrationTimer) clearTimeout(migrationTimer);
             if (frame) window.cancelAnimationFrame(frame);
             observer?.disconnect(); resize?.disconnect();
-            entries.forEach(entry => { entry.observer.disconnect(); release(entry); });
+            entries.forEach(entry => { clearTimeout(entry.clickTimer); entry.observer.disconnect(); release(entry); });
             entries.clear();
             for (const type of ['pointerdown','mousedown']) document.removeEventListener(type, preventTileDrag, true);
             window.removeEventListener('resize', place);
@@ -222,6 +236,7 @@
             }
             function toggle(event) {
                 event.preventDefault(); event.stopPropagation();
+                clearTimeout(entry.clickTimer); entry.clickTimer = null;
                 if (!entry.node.isConnected) return;
                 if (entry.spec.activeEvent && event.type === 'contextmenu') {
                     entry.node.dispatchEvent(new CustomEvent(entry.spec.activeEvent));
@@ -242,7 +257,17 @@
                 }
                 sync();
             }
-            button.addEventListener('click', toggle);
+            button.addEventListener('click', event => {
+                if (!entry.spec.doubleClickEvent || event.detail === 0) return toggle(event);
+                event.preventDefault(); event.stopPropagation();
+                clearTimeout(entry.clickTimer);
+                if (event.detail === 1) entry.clickTimer = setTimeout(() => toggle(event), 300);
+            });
+            if (entry.spec.doubleClickEvent) button.addEventListener('dblclick', event => {
+                event.preventDefault(); event.stopPropagation(); clearTimeout(entry.clickTimer); entry.clickTimer = null;
+                if (entry.node.isConnected) entry.node.dispatchEvent(new CustomEvent(entry.spec.doubleClickEvent));
+                sync();
+            });
             button.addEventListener('contextmenu', toggle);
             return button;
         }
@@ -253,6 +278,7 @@
             for (const spec of specs) {
                 let entry = entries.get(spec.id);
                 if (entry && !entry.node.isConnected) {
+                    clearTimeout(entry.clickTimer);
                     entry.observer.disconnect(); entry.button?.remove();
                     if (entry.docked) clearDockMarker(entry);
                     entries.delete(spec.id); entry = null;
@@ -263,7 +289,7 @@
                     entry = {node, spec, docked:false, observer:new MutationObserver(schedule)};
                     entries.set(spec.id, entry);
                     if (!spec.gift) entry.button = makeToggle(entry);
-                    entry.observer.observe(node, {attributes:true, attributeFilter:spec.gift ? ['data-reward'] : ['data-compact','data-active']});
+                    entry.observer.observe(node, {attributes:true, attributeFilter:spec.gift ? ['data-reward'] : ['data-compact','data-active','data-auto-attack']});
                     if (node.shadowRoot) entry.observer.observe(node.shadowRoot, {subtree:true, attributes:true, attributeFilter:['class']});
                 }
                 if (compact(entry)) dock(entry); else release(entry);
@@ -271,8 +297,11 @@
                     const expanded = !compact(entry);
                     const enabled = spec.activeControl && control(entry)?.classList.contains('active');
                     if (spec.activeControl) entry.button.dataset.active = String(Boolean(enabled));
+                    const automatic = spec.pinWhenAuto && entry.node.dataset.autoAttack === 'true';
+                    if (spec.pinWhenAuto) entry.button.dataset.autoAttack = String(Boolean(automatic));
                     const title = spec.name + (spec.toggleOnly ? '' : expanded ? ' — zwiń' : ' — rozwiń') +
-                        (spec.activeControl ? spec.activeLabel ? ` · ${spec.activeLabel}: ${enabled ? 'włączone' : 'wyłączone'} · PPM: pokaż/ukryj w walce` : ` · ${enabled ? 'włączony' : 'wyłączony'} · PPM: włącz/wyłącz` : '');
+                        (spec.activeControl ? spec.activeLabel ? ` · ${spec.activeLabel}: ${enabled ? 'włączone' : 'wyłączone'} · PPM: pokaż/ukryj w walce` : ` · ${enabled ? 'włączony' : 'wyłączony'} · PPM: włącz/wyłącz` : '') +
+                        (spec.doubleClickEvent ? ` · Autoatak: ${automatic ? 'włączony' : 'wyłączony'} · Dwuklik: włącz/wyłącz` : '');
                     entry.button.title = title; entry.button.setAttribute('aria-label', title);
                     if (spec.toggleOnly) entry.button.setAttribute('aria-pressed', String(Boolean(enabled)));
                     else entry.button.setAttribute('aria-expanded', String(expanded));
@@ -294,6 +323,7 @@
             const giftSize = hasGift && entries.get('standalone-free-gift').node.dataset.reward === 'true' ? 42 : 28;
             giftSlot.hidden = !hasGift;
             otherTiles.hidden = !specs.some(spec => !spec.gift && entries.has(spec.id));
+            updatePersistentTiles();
             host.style.setProperty('--gift-size', giftSize + 'px');
             host.style.setProperty('--gift-space', hasGift && !otherTiles.hidden ? (giftSize + 4) + 'px' : '0px');
             host.hidden = entries.size === 0;
@@ -320,6 +350,7 @@
         function updateView() {
             host.dataset.orientation = vertical ? 'vertical' : 'horizontal';
             host.dataset.collapsed = String(collapsed);
+            updatePersistentTiles();
             grip.setAttribute('aria-expanded', String(!collapsed));
             grip.setAttribute('aria-controls', 'gogatki-dock-tiles');
             grip.setAttribute('aria-label', collapsed ? 'Rozwiń pasek dodatków' : 'Przesuń pasek dodatków');

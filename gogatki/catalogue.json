@@ -8,12 +8,6 @@
       "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.0"
     },
     {
-      "id": "hunter",
-      "name": "Hunter+",
-      "description": "Oznaczanie wrogów i atakowanie w zasięgu (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/hunter.js?v=1.0.1"
-    },
-    {
       "id": "dymek-plus",
       "name": "Dymek+",
       "description": "Ekwipunek i jego moc w dymku postaci (NI).",
@@ -123,9 +117,9 @@
     },
     {
       "id": "better-x",
-      "name": "Better X",
+      "name": "Hunter+",
       "description": "Atakowanie i dobijanie graczy; domyślny skrót X, próby co 200–350 ms.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/better-x.js?v=1.0.5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/better-x.js?v=2.0.0"
     },
     {
       "id": "strategy",

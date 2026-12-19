@@ -1,13 +1,14 @@
-// Better X 1.0.5 — samodzielna adaptacja Wild Hunt (Maddonz, Barlag) dla Gogatków.
+// Hunter+ 2.0.0 — samodzielna adaptacja Wild Hunt (Maddonz, Barlag) dla Gogatków.
 GogatkiRuntime.register({
-  id: 'better-x', name: 'Better X',
+  id: 'better-x', name: 'Hunter+',
   description: 'Atakowanie i dobijanie graczy; domyślny skrót X, próby co 200–350 ms.',
   start() {
     const window = unsafeWindow;
 (() => {
   'use strict';
+  window.__gogatkiHunter?.destroy?.();
   if (window.WildHuntStandalone) return;
-  const defaults = { minLevel: '', maxLevel: '', enemy: true, clanEnemy: true, otherEnemy: true, collapsed: false, right: 20, top: 160, nearestKey: 'x', stopKey: 'j' };
+  const defaults = { minLevel: '', maxLevel: '', enemy: true, clanEnemy: true, otherEnemy: true, autoAttack: false, collapsed: false, right: 20, top: 160, nearestKey: 'x', stopKey: 'j' };
   const key = 'better-x:global:v1';
   let saved = GM_getValue(key, null);
   if (saved === null) {
@@ -15,6 +16,7 @@ GogatkiRuntime.register({
   }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
   let settings = { ...defaults, ...saved };
+  settings.autoAttack = settings.autoAttack === true;
   // Apply the enabled default once; later manual opt-outs remain saved.
   if (saved.otherEnemyDefaultApplied !== true) settings.otherEnemy = true;
   settings.otherEnemyDefaultApplied = true;
@@ -57,29 +59,58 @@ GogatkiRuntime.register({
     }
   }
   function clearMarker() { targetMarker?.remove(); targetMarker = null; markedElement = null; }
-  function stop() { target = null; clearMarker(); renderStatus(); }
-  function hunt(o) { if (!o || !eligible(o)) return stop(); target = String(o.id); renderStatus(); clearTimeout(timer); poll(); }
+  function clearTarget() { target = null; clearMarker(); renderStatus(); }
+  function stop() { setAutoAttack(false); }
+  function hunt(o) { if (!o || !eligible(o)) return clearTarget(); target = String(o.id); renderStatus(); clearTimeout(timer); poll(); }
+  const distance = o => Math.max(Math.abs(hero().x - o.x), Math.abs(hero().y - o.y));
+  function nearestInRange() {
+    let best = null, bestDistance = Infinity;
+    for (const other of others()) {
+      if (!eligible(other)) continue;
+      const range = distance(other);
+      if (range <= 2 && range < bestDistance) { best = other; bestDistance = range; }
+    }
+    return best;
+  }
+  function renderAutoAttack() {
+    host.dataset.autoAttack = String(settings.autoAttack);
+    root.querySelector('#gear').classList.toggle('auto-active', settings.autoAttack);
+    const checkbox = options.querySelector('[data-setting="autoAttack"]');
+    if (checkbox) checkbox.checked = settings.autoAttack;
+  }
+  function setAutoAttack(enabled) {
+    const changed = settings.autoAttack !== enabled;
+    settings.autoAttack = enabled;
+    clearTarget(); renderAutoAttack();
+    if (changed) save();
+    if (enabled && changed) { clearTimeout(timer); poll(); }
+  }
   function nearest() {
     try {
       const candidates = others().filter(eligible).map(o => ({ o, road: roadLength(o) })).filter(o => Number.isFinite(o.road)).sort((a, b) => a.road - b.road);
       if (candidates.length) hunt(candidates[0].o);
-      else { stop(); status.textContent = 'Brak pasującego celu'; }
-    } catch (error) { stop(); status.textContent = error.message; console.error('[Better X]', error); }
+      else { clearTarget(); status.textContent = 'Brak pasującego celu'; }
+    } catch (error) { stop(); status.textContent = error.message; console.error('[Hunter+]', error); }
   }
   function tick() {
     if (!ready) return;
     const currentMap = engine()?.map?.d?.id ?? window.map?.id;
-    if (mapId !== undefined && currentMap !== mapId) stop();
+    if (mapId !== undefined && currentMap !== mapId) clearTarget();
     mapId = currentMap;
-    if (engine()?.dead || window.g?.dead) return stop();
+    if (engine()?.dead || window.g?.dead) return clearTarget();
     installMenus();
+    if (inBattle()) { installMarker(); return; }
+    let o = target && find(target);
+    if (settings.autoAttack && (!o || !eligible(o) || distance(o) > 2)) {
+      o = nearestInRange();
+      const next = o ? String(o.id) : null;
+      if (next !== target) { clearMarker(); target = next; }
+    }
     installMarker();
-    if (!target) return;
-    const o = find(target);
-    if (!o) return stop();
+    if (!o) return clearTarget();
     renderStatus();
-    if (!eligible(o) || inBattle()) return;
-    if (Math.max(Math.abs(hero().x - o.x), Math.abs(hero().y - o.y)) <= 2) {
+    if (!eligible(o)) return;
+    if (distance(o) <= 2) {
       if (typeof window._g === 'function') window._g('fight&a=attack&id=' + encodeURIComponent(target));
     }
   }
@@ -157,7 +188,7 @@ GogatkiRuntime.register({
             const marker = nativeMarker();
             if (marker) renderer.add(marker);
           }
-        } catch (error) { console.warn('[Better X] Oznaczenie celu:', error); }
+        } catch (error) { console.warn('[Hunter+] Oznaczenie celu:', error); }
         return original.apply(this,args);
       } finally { rendering.delete(renderer); }
     }
@@ -203,14 +234,15 @@ GogatkiRuntime.register({
   const gear = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/></svg>';
   root.innerHTML = `<style>
     :host{font:12px Arial,sans-serif;color:#c7d0d9}*{box-sizing:border-box}section{width:242px;background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden}header{height:28px;display:flex;align-items:center;background:#252b31;cursor:move;touch-action:none}strong{color:#12c9bd;flex:1;padding:0 8px}button{font:inherit;color:#c7d0d9;background:#38566c;border:1px solid #6d879a;border-radius:3px;padding:5px;cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #12c9bd}#gear{width:26px;height:26px;padding:3px;display:flex;align-items:center;justify-content:center;color:#12c9bd;background:#252b31;border:0}main{padding:7px}.actions{display:flex;gap:4px}.actions button{flex:1}#status{margin-top:7px;overflow-wrap:anywhere;color:#b1c0cb}#settings{border-top:1px solid #668298;margin-top:7px;padding-top:5px}label{display:flex;align-items:center;gap:6px;margin:5px 0}input{font:inherit;background:#252b31;border:1px solid #668298;color:#c7d0d9;border-radius:3px;min-width:0}input[type=number]{width:70px;margin-left:auto}input[type=checkbox]{appearance:none;width:14px;height:14px;margin:0;display:grid;place-content:center}input:checked:after{content:'✓';color:#12c9bd;font-weight:bold}select{margin-left:auto;max-width:100px;background:#252b31;color:#c7d0d9}small{font-size:11px;color:#b1c0cb}[hidden]{display:none!important}section.collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed #gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
-  </style><section class="panel"><header><strong>Better X</strong><button id="gear" title="Zwiń Better X do docku" aria-label="Zwiń Better X do docku">${gear}</button></header><main><div class="actions"><button id="nearest">Dobij</button><button id="stop">Stop</button></div><div id="status" role="status">Oczekiwanie na grę…</div><div id="settings"></div></main></section>`;
+    #gear.auto-active{color:#ff3b45;background:#402429}
+  </style><section class="panel"><header><strong>Hunter+</strong><button id="gear" title="Zwiń Hunter+ do docku" aria-label="Zwiń Hunter+ do docku">${gear}</button></header><main><div class="actions"><button id="nearest">Dobij</button><button id="stop">Stop</button></div><div id="status" role="status">Oczekiwanie na grę…</div><div id="settings"></div></main></section>`;
   document.body.append(host);
   const panel = root.querySelector('section'), status = root.querySelector('#status'), options = root.querySelector('#settings');
-  for (const [name, text, type] of [['minLevel','Minimalny poziom','number'], ['maxLevel','Maksymalny poziom','number'], ['enemy','Atakuj wrogów','checkbox'], ['clanEnemy','Atakuj wrogów klanu','checkbox'], ['otherEnemy','Atakuj nieznajomych','checkbox']]) {
+  for (const [name, text, type] of [['minLevel','Minimalny poziom','number'], ['maxLevel','Maksymalny poziom','number'], ['enemy','Atakuj wrogów','checkbox'], ['clanEnemy','Atakuj wrogów klanu','checkbox'], ['otherEnemy','Atakuj nieznajomych','checkbox'], ['autoAttack','Automatyczny atak w zasięgu 2 pól','checkbox']]) {
     const label = document.createElement('label'), input = document.createElement('input');
-    input.type = type; if (type === 'number') { input.min = '1'; input.value = settings[name]; } else input.checked = settings[name];
+    input.type = type; input.dataset.setting = name; if (type === 'number') { input.min = '1'; input.value = settings[name]; } else input.checked = settings[name];
     label.append(document.createTextNode(text), input); options.append(label);
-    input.onchange = () => { settings[name] = type === 'checkbox' ? input.checked : input.value; save(); };
+    input.onchange = () => { if (name === 'autoAttack') return setAutoAttack(input.checked); settings[name] = type === 'checkbox' ? input.checked : input.value; save(); };
   }
   for (const [name, text] of [['nearestKey','Dobij'], ['stopKey','Stop']]) {
     const label = document.createElement('label'), input = document.createElement('input');
@@ -225,11 +257,11 @@ GogatkiRuntime.register({
     });
     label.append(input); options.append(label);
   }
-  function renderStatus() { status.textContent = target ? 'Polowanie: ' + (find(target)?.nick || target) : 'Zatrzymano'; }
+  function renderStatus() { status.textContent = target ? 'Polowanie: ' + (find(target)?.nick || target) : settings.autoAttack ? 'Autoatak: oczekiwanie na cel w zasięgu 2 pól' : 'Zatrzymano'; }
   function place() {
     panel.style.setProperty('--tile', '28px');
     panel.classList.toggle('collapsed', !!settings.collapsed);
-    const label = settings.collapsed ? 'Rozwiń Better X' : 'Zwiń Better X do docku';
+    const label = settings.collapsed ? 'Rozwiń Hunter+' : 'Zwiń Hunter+ do docku';
     root.querySelector('#gear').title = label;
     root.querySelector('#gear').setAttribute('aria-label', label);
     if (window.__gogatkiTileDock?.isDocked(host)) return;
@@ -239,6 +271,7 @@ GogatkiRuntime.register({
   }
   root.querySelector('#gear').onclick = () => { settings.collapsed = !settings.collapsed; place(); save(); };
   root.querySelector('#gear').oncontextmenu = event => { event.preventDefault(); settings.collapsed = !settings.collapsed; place(); save(); };
+  host.addEventListener('gogatki:toggle-auto-attack', () => setAutoAttack(!settings.autoAttack));
   root.querySelector('#nearest').onclick = nearest; root.querySelector('#stop').onclick = stop;
   const header = root.querySelector('header');
   header.onpointerdown = event => {
@@ -265,18 +298,18 @@ GogatkiRuntime.register({
     };
   }
   window.WildHuntStandalone = { nearest, stop, hunt, get target() { return target; } };
-  place();
+  place(); renderAutoAttack();
   function poll() {
     const wasReady = ready;
     ready = !!(hero() && (engine()?.others || window.g?.other));
-    if (!ready) { if (target) stop(); timer = setTimeout(poll, 200 + Math.floor(Math.random() * 151)); return; }
+    if (!ready) { if (target) clearTarget(); timer = setTimeout(poll, 200 + Math.floor(Math.random() * 151)); return; }
     if (!wasReady) renderStatus();
-    try { tick(); } catch (error) { stop(); status.textContent = 'Błąd interfejsu gry'; console.error('[Better X]', error); }
+    try { tick(); } catch (error) { stop(); status.textContent = 'Błąd interfejsu gry'; console.error('[Hunter+]', error); }
     timer = setTimeout(poll, 200 + Math.floor(Math.random() * 151));
   }
   poll();
   window.addEventListener('pagehide', () => {
-    clearTimeout(timer); ready = false; stop();
+    clearTimeout(timer); ready = false; clearTarget();
     for (const remove of rendererRemovers.reverse()) remove();
   }, {once:true});
 })();
