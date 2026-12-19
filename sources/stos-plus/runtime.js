@@ -28,9 +28,6 @@
     const items = new Map(), deleted = new Set(), queue = new Set(), pending = new Set();
     let disposed = false, busy = false, epoch = 0, hook = null, host = null, root = null;
     let lastDepoAt = -Infinity, debounce = null, poll = null, toastTimer = null, toastHost = null;
-    let depotAddon = null;
-    let depotTab = false;
-    try { depotTab = GM_getValue('stos-plus:view:v1', 'bag') === 'depot'; } catch {}
     let status = 'Gotowy — oczekiwanie na przedmioty z depozytu.', identity = null;
     const heroId = () => String(page.Engine?.hero?.d?.id || page.hero?.id || '');
     function save() { try { GM_setValue(KEY, { ...state }); } catch { report('Nie udało się zapisać ustawień.'); } }
@@ -103,6 +100,48 @@
         for (const [id, item] of items) map.set(id, { ...map.get(id), ...item });
         for (const id of deleted) map.delete(id);
         return [...map.values()].filter(inBag);
+    }
+    function inspectBags() {
+        // Ręczny, lokalny odczyt. Nie wysyła poleceń do gry ani nie przenosi przedmiotów.
+        const snapshot = { schema: 1, version: '1.3.0', interface: page.Engine ? 'NI' : 'SI',
+            createdAt: new Date().toISOString(), excludedNames: [...excludedNames], sources: {} };
+        const ids = new Set();
+        const scalarStats = value => value && typeof value === 'object'
+            ? Object.fromEntries(Object.entries(value).filter(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v))) : null;
+        function capture(name, read) {
+            try {
+                const raw = read(), entries = raw instanceof page.Map ? [...raw.entries()] : Object.entries(raw || {});
+                const result = { count: entries.length, locations: {}, items: [], truncated: false };
+                for (const [key, object] of entries) {
+                    if (!object || typeof object !== 'object') continue;
+                    const d = object.d || object;
+                    const item = Object.fromEntries(['id', 'loc', 'st', 'x', 'y', 'tpl', 'cl', 'name'].map(field => [field, d[field] ?? object[field] ?? (field === 'id' ? key : undefined)]));
+                    const stat = d.stat ?? object.stat, cached = scalarStats(d._cachedStats ?? object._cachedStats ?? d.stats ?? object.stats);
+                    item.stat = typeof stat === 'string' ? stat : scalarStats(stat);
+                    item._cachedStats = cached;
+                    result.locations[item.loc] = (result.locations[item.loc] || 0) + 1;
+                    const stats = typeof stat === 'string' ? statsOf(stat) : scalarStats(stat) || cached || {};
+                    if (item.loc !== 'g' && ![24, 32].includes(Number(item.cl)) && stats.teleport === undefined && stats.custom_teleport === undefined && stats.bag === undefined) continue;
+                    if (result.items.length >= 800) { result.truncated = true; continue; }
+                    item.acceptedByStos = inBag(item);
+                    item.excludedByName = isExcluded(item);
+                    item.stackRecognized = !!info(item);
+                    result.items.push(item);
+                    if (Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0) ids.add(Number(item.id));
+                }
+                snapshot.sources[name] = result;
+            } catch (error) { snapshot.sources[name] = { error: error.name }; }
+        }
+        capture('engineBags', () => page.Engine?.items?.fetchLocationItems?.('g'));
+        capture('engineAll', () => page.Engine?.items?.test?.()?.items);
+        capture('legacy', () => page.g?.item);
+        capture('packets', () => items);
+        if (typeof page.Engine?.items?.getItemById === 'function') capture('engineById', () => new page.Map([...ids].map(id => [id, page.Engine.items.getItemById(id)])));
+        const url = page.URL.createObjectURL(new page.Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
+        const link = doc.createElement('a'); link.href = url; link.download = 'stos-plus-torby.json';
+        doc.body.append(link); link.click(); link.remove();
+        page.setTimeout(() => page.URL.revokeObjectURL(url), 10000);
+        report('Raport torby zapisany.');
     }
     function depoOpen() {
         if (Date.now() - lastDepoAt < 10000) return true;
@@ -197,7 +236,7 @@
         }
         if (!disposed && token === epoch) notify(count ? `Połączono stosy: ${count}.` : 'Nie ma czego łączyć.');
     }
-    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy || !!depotAddon?.busy; root.querySelector('.stop').disabled = !busy && !depotAddon?.busy; } }
+    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy; root.querySelector('.stop').disabled = !busy; } }
     async function run(manual) {
         if (page.__gogatkiDepoPlus?.isBagOperationBusy?.()) { if (manual) report('Trwa łączenie w depozycie.'); else schedule(); return; }
         if (busy || disposed || !heroId() || (!manual && !state.automatic)) return;
@@ -259,28 +298,12 @@
             header{display:flex;align-items:center;height:28px;background:#252b31;cursor:move;touch-action:none}strong{flex:1;padding:0 7px;color:#12c9bd;font-weight:bold}
             button{background:#38566c;color:#c7d0d9;border:1px solid #6d879a;border-radius:3px;padding:4px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
             .gear{display:flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:3px;border:0;background:#252b31;color:#12c9bd}svg{display:block;width:18px;height:18px;pointer-events:none}
-            main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}.tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
+            main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
             input:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
-            .exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
+            .bag-report{width:100%;margin-top:6px}.exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
         </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
-        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia obowiązują w torbie i depozycie.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
-        const main = root.querySelector('main'), bagView = doc.createElement('div'), depotView = doc.createElement('div');
-        bagView.className = 'bag-view'; bagView.setAttribute('role','tabpanel'); bagView.id='stos-bag-view';
-        while(main.firstChild) bagView.append(main.firstChild);
-        depotView.className='depot-view'; depotView.id='stos-depot-view'; depotView.setAttribute('role','tabpanel');
-        const tabs = doc.createElement('div'); tabs.className='tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Stos+ — torba i depozyt');
-        tabs.innerHTML='<button type="button" role="tab" data-view="bag" aria-controls="stos-bag-view">Torba</button><button type="button" role="tab" data-view="depot" aria-controls="stos-depot-view">Depozyt</button>';
-        function selectView(value) {
-            depotTab=value==='depot'; bagView.hidden=depotTab; depotView.hidden=!depotTab;
-            for(const button of tabs.querySelectorAll('button'))button.setAttribute('aria-selected',String((button.dataset.view==='depot')===depotTab));
-            try{GM_setValue('stos-plus:view:v1',depotTab?'depot':'bag')}catch{}
-            place();
-        }
-        for(const button of tabs.querySelectorAll('button'))button.addEventListener('click',()=>selectView(button.dataset.view));
-        main.append(tabs,bagView,depotView);
-        const openDepot=()=>{state.collapsed=false;selectView('depot');renderPanel();save()};
-        selectView(depotTab?'depot':'bag');
+        <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia obowiązują w torbach.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
         const exclusions = root.querySelector('[data-exclusions]');
         exclusions.value = state.excludedNames;
         exclusions.addEventListener('input', () => {
@@ -298,7 +321,11 @@
             });
         }
         root.querySelector('.merge').addEventListener('click', () => { void run(true); });
-        root.querySelector('.stop').addEventListener('click', () => { cancel(); depotAddon?.stop(); });
+        root.querySelector('.stop').addEventListener('click', () => { cancel(); });
+        const bagReport = doc.createElement('button'); bagReport.type = 'button'; bagReport.className = 'bag-report'; bagReport.textContent = 'Sprawdź torby';
+        bagReport.title = 'Zapisuje lokalny raport zawartości toreb; nie łączy ani nie przenosi przedmiotów.';
+        root.querySelector('.actions').after(bagReport);
+        bagReport.addEventListener('click', () => { try { inspectBags(); } catch { report('Nie udało się zapisać raportu toreb.'); } });
         const gear = root.querySelector('.gear');
         gear.addEventListener('click', () => { state.collapsed = !state.collapsed; renderPanel(); save(); });
         gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; renderPanel(); save(); });
@@ -314,12 +341,11 @@
         });
         for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) header.addEventListener(type, () => { if (drag) { drag = null; save(); } });
         doc.body.append(host); renderPanel();
-        depotAddon = startDepoPlus({mount:depotView,onStatus:report,onOpen:openDepot,onBusy:renderBusy});
     }
     function tick() { if (!disposed) { attachParser(); mount(); } }
     function destroy(event) {
         if (disposed || event?.persisted) return;
-        disposed = true; depotAddon?.destroy(); cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
+        disposed = true; cancel(); page.clearInterval(poll); page.clearTimeout(toastTimer); detachParser();
         host?.remove(); toastHost?.remove(); items.clear(); deleted.clear();
         page.removeEventListener('resize', renderPanel); page.removeEventListener('pagehide', destroy);
         if (page[INSTANCE]?.destroy === destroy) delete page[INSTANCE];

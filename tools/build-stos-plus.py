@@ -1,12 +1,11 @@
-"""Build the combined Stos+ bag/depot module; preserve both legacy settings namespaces."""
+"""Build Stos+ for inventory stacks; depot operations live in the separate Depo+."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 runtime=(root/'sources/stos-plus/runtime.js').read_text()
-depot=(root/'sources/depo-plus/runtime.js').read_text()
-module="""// Stos+ 1.2.1 — torby i depozyt; bag merging adapted from Dark-Sad itemMerge.
+module="""// Stos+ 1.3.0 — torby; bag merging adapted from Dark-Sad itemMerge.
 GogatkiRuntime.register({
     id:'stos-plus',name:'Stos+',
-    description:'Łączenie stosów w torbach i depozycie, duplikaty oraz porządkowanie depozytu.',
+    description:'Łączenie stosów w torbach, ręcznie i po wyjęciu z depozytu.',
     start(){
-"""+depot+'\n'+runtime+'\n    }\n});\n'
+"""+runtime+'\n    }\n});\n'
 (root/'gogatki/modules/stos-plus.js').write_text(module)

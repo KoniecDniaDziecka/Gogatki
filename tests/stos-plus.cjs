@@ -5,7 +5,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,'../gogatki/modules/stos-plus.js'),'utf8');
 const dockSource = fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
 async function fixture(browser, mode, initial, options={}) {
-    const page=await browser.newPage({viewport:{width:1000,height:700}});
+    const page=await browser.newPage({viewport:{width:1000,height:700},acceptDownloads:true});
     page.setDefaultTimeout(6000);
     const errors=[],network=[];
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>network.push(r.url()));
@@ -59,6 +59,34 @@ const item=(id,amount,loc='g',extra={})=>({id,loc,x:id,y:0,st:0,tpl:10,name:'Mik
     const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
     try{
         for(const mode of ['NI','SI']){
+            {
+                const f=await fixture(browser,mode,{
+                    1:item(1,2,'g',{name:'Zwój Czerwonego Smoka',cl:32}),
+                    2:item(2,3,'fixture-special-bag',{name:'Teleport testowy',cl:32,st:40,x:-1,y:-1}),
+                    3:item(3,10,'d',{tpl:40,name:'Torba testowa',cl:24,stat:'bag=24'})
+                }),p=f.page;
+                await f.open();
+                assert.equal(await f.host.getByRole('tab').count(),0,'Stos+ no longer embeds depot tabs');
+                assert.equal(await p.evaluate(()=>window.__gogatkiDepoPlus),undefined,'Stos+ does not start a depot controller');
+                await p.evaluate(()=>{if(window.Engine)Engine.items.test=()=>({items:test.items});});
+                const before=await p.evaluate(()=>structuredClone(test.items));
+                const pending=p.waitForEvent('download');
+                await f.host.getByRole('button',{name:'Sprawdź torby',exact:true}).click();
+                const download=await pending;
+                assert.equal(download.suggestedFilename(),'stos-plus-torby.json');
+                const snapshot=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+                const all=snapshot.sources[mode==='NI'?'engineAll':'legacy'];
+                assert.equal(snapshot.version,'1.3.0');
+                assert.equal(all.items.find(i=>Number(i.id)===1).excludedByName,true);
+                const special=all.items.find(i=>Number(i.id)===2);
+                assert.equal(special.loc,'fixture-special-bag');
+                assert.equal(special.acceptedByStos,false,'Report exposes an unsupported bag without accepting it for moves');
+                assert.equal(special.stackRecognized,true);
+                assert.equal(all.items.find(i=>Number(i.id)===3).stat,'bag=24');
+                assert.deepEqual(await p.evaluate(()=>test.items),before,'Report does not mutate inventory');
+                assert.deepEqual(await p.evaluate(()=>test.requests),[],'Report sends no game commands');
+                await f.done();
+            }
             {
                 const scroll='Zwój Czerwonego Smoka';
                 const f=await fixture(browser,mode,{
