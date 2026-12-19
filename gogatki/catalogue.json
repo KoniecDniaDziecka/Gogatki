@@ -35,7 +35,7 @@
       "id": "alerts",
       "name": "Alerty+",
       "description": "Poziom, statusy w walce, zwykłe alerty i przypomnienie o wyczerpaniu.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/alerts.js?v=1.2.1"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/alerts.js?v=1.2.2"
     },
     {
       "id": "mapa-podreczna",

@@ -1,4 +1,4 @@
-// Alerty+ 1.2.1 — Level Up Alert, Status Alert, No More Alerts i Forget Me Not (Maddonz, Barlag).
+// Alerty+ 1.2.2 — Level Up Alert, Status Alert, No More Alerts i Forget Me Not (Maddonz, Barlag).
 GogatkiRuntime.register({
   id: 'alerts',
   name: 'Alerty+',
@@ -40,6 +40,57 @@ GogatkiRuntime.register({
   let reminderBusy = false, reminderAttempt = 0, reminderEpoch = 0, reminderCharacter = null;
   let reminderPending = null, reminderDialog = null, reminderDialogResolve = null;
   let reminderStatus = '';
+  const alertSelector = '#alert,#mAlert,.mAlert,.m-alert,.mAlert-layer,.mAlert-mobile-layer,.mAlert-layer .c-window,.mAlert-mobile-layer .c-window,.mAlert-layer .window,.mAlert-mobile-layer .window';
+  const alertControls = 'button,input[type=button],input[type=submit],[role=button],.button,.btn';
+  const alertClose = '.close-button,.closeButton,.close,[data-action=close],[aria-label="Zamknij"],[aria-label="Close"]';
+  const protectedAlerts = new WeakSet(), convertedAlerts = new Map();
+
+  function alertRoots() { return [...document.querySelectorAll(alertSelector)]; }
+
+  function visibleAlert(node) {
+    return node.isConnected && node.getClientRects().length > 0 && window.getComputedStyle(node).visibility !== 'hidden';
+  }
+
+  function openAlertText(node) {
+    // Read text without cloning live images or executing HTML from the alert.
+    if (node.nodeType === 3) return node.nodeValue;
+    if (node.nodeType !== 1 || node.matches('script,style,template,' + alertControls + ',.header-label,.close-button-corner-decor,.window-controlls')) return '';
+    if (node.tagName === 'BR') return '\n';
+    const text = [...node.childNodes].map(openAlertText).join('');
+    if (node.matches('strong,b')) return '[b]' + text + '[/b]';
+    return text + (node.matches('p,div,li,section') ? '\n' : '');
+  }
+
+  function convertOpenAlerts() {
+    if (disposed || !settings.noMore || typeof window.message !== 'function') return;
+    for (const node of convertedAlerts.keys()) if (!visibleAlert(node)) convertedAlerts.delete(node);
+    const roots = alertRoots();
+    for (const node of roots) {
+      // The layer and its window can both match: process the innermost window once.
+      if (node.querySelector(alertSelector) || !visibleAlert(node) || protectedAlerts.has(node)) continue;
+      if (node.matches('.question,.confirm,.confirmation,[data-confirm],[data-callback]') ||
+          [...node.attributes].some(attr => /^(data-type|data-mode|data-alert-type)$/.test(attr.name) && /question|confirm|prompt|input/i.test(attr.value)) ||
+          node.querySelector('input:not([type=hidden]):not([type=button]):not([type=submit]),select,textarea,[contenteditable=true]')) continue;
+      const controls = [...node.querySelectorAll(alertControls)].filter(control => visibleAlert(control) && !control.parentElement?.closest(alertControls));
+      const label = control => (control.value || control.textContent || '').trim().replace(/\s+/g,' ');
+      const acknowledge = control => /^(ok|okej|zamknij|close)$/i.test(label(control));
+      const close = controls.find(control => control.matches(alertClose) && !acknowledge(control));
+      const actions = controls.filter(control => control !== close);
+      if (actions.length !== 1 || !acknowledge(actions[0]) || actions[0].disabled || actions[0].getAttribute('aria-disabled') === 'true') continue;
+      const content = node.querySelector('.mAlert-text,.mAlert-message,.mAlert-content,.alert-text,.alert-message,.alert-content,.message,.content') || node;
+      const text = openAlertText(content).trim().replace(/\n{3,}/g,'\n\n');
+      if (!text || /\?|\bczy\s+na\s+pewno\b/i.test(text) || convertedAlerts.get(node) === text) continue;
+      const dismiss = close || actions[0];
+      if (dismiss.disabled || dismiss.getAttribute('aria-disabled') === 'true') continue;
+      try {
+        if (!message(text)) continue;
+        convertedAlerts.set(node,text);
+        // Use the native close handler to release the game's modal lock/backdrop.
+        dismiss.click();
+        if (!visibleAlert(node)) convertedAlerts.delete(node);
+      } catch (error) { console.error('[Alerty] Otwarte okno:', error); }
+    }
+  }
 
   function readSettings() {
     let saved;
@@ -344,6 +395,7 @@ GogatkiRuntime.register({
 
   function alertHook(original) {
     return function (...args) {
+      if (disposed) return Reflect.apply(original, this, args);
       const supplied = args.filter(value => value !== undefined);
       const informational = supplied.length === 1 || (supplied.length === 2 && supplied[1] === false);
       if (!disposed && settings.noMore && informational && typeof args[0] === 'string') {
@@ -351,15 +403,27 @@ GogatkiRuntime.register({
           .replace(/<strong>/gi, '[b]').replace(/<\/strong>/gi, '[/b]');
         try { if (message(text)) return; } catch (error) { console.error('[Alerty]', error); }
       }
-      return Reflect.apply(original, this, args);
+      // Preserve callbacks/prompts even if their native layout has just one OK button.
+      let before;
+      try { before = new Map(alertRoots().map(node => [node,node.innerHTML + node.getAttribute('style')])); }
+      catch (error) { console.error('[Alerty] Stan okien:', error); }
+      const result = Reflect.apply(original, this, args);
+      try { if (before) for (const node of alertRoots()) if (!before.has(node) || before.get(node) !== node.innerHTML + node.getAttribute('style')) {
+        if (informational) protectedAlerts.delete(node);
+        else protectedAlerts.add(node);
+        convertedAlerts.delete(node);
+      } } catch (error) { console.error('[Alerty] Stan okien:', error); }
+      return result;
     };
   }
 
   function connect() {
-    if (disposed || !document.body || !hero()?.id) return;
+    if (disposed || !document.body) return;
+    hook(window, 'mAlert', alertHook);
+    convertOpenAlerts();
+    if (!hero()?.id) return;
     hook(window.Engine?.communication, 'parseJSON', packetHook);
     if (!window.Engine?.communication) hook(window, 'parseInput', packetHook);
-    hook(window, 'mAlert', alertHook);
     if (!panel) {
       createPanel();
       try { checkLevel(); } catch (error) { console.error('[Alerty]', error); }
@@ -440,6 +504,7 @@ GogatkiRuntime.register({
           else { reminderAttempt = 0; void checkReminder(); }
           updateReminderStatus();
         }
+        if (key === 'noMore' && settings.noMore) convertOpenAlerts();
         save();
       });
     }
@@ -557,6 +622,7 @@ GogatkiRuntime.register({
       try { remove(); } catch { /* Inny dodatek może blokować podmianę. */ }
     }
     audio?.pause();
+    convertedAlerts.clear();
     panel?.remove();
     delete window[INSTANCE];
   }
