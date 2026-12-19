@@ -16,8 +16,8 @@
     {
       "id": "depo-plus",
       "name": "Depo+",
-      "description": "Depozyt+ z MargoLab jako osobny dodatek.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=2.0.0"
+      "description": "Sortowanie, zamiana i łączenie stosów w depozycie.",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=2.1.0"
     },
     {
       "id": "blogo-plus",
