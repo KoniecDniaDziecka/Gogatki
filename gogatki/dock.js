@@ -22,6 +22,7 @@
             {id:'pvp-clan-notificator', name:'PVP Info', control:'[data-settings]'},
             {id:'spell-trigger-standalone', name:'Strategy', control:'.strategy-control', shadow:true, activeControl:true, toggleOnly:true, activeLabel:'okno kolejki', icon:'bolt'},
             {id:'wild-hunt-standalone', name:'Better X', control:'#gear', shadow:true, clickToOpen:true},
+            {id:'gogatki-hunter', name:'Łowca', control:'.gear', shadow:true, clickToOpen:true},
             {id:'anty-x', name:'Anty X', control:'.gear', shadow:true, clickToOpen:true},
             {id:'emergency-item-standalone', name:'Auto TP', control:'.gear', shadow:true},
             {id:'gogatki-auto-otchlan', name:'Otchłań+', control:'.control', shadow:true, clickToOpen:true},

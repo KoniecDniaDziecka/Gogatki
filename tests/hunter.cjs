@@ -1,0 +1,98 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const source=fs.readFileSync(path.join(__dirname,'../gogatki/modules/hunter.js'),'utf8');
+const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
+async function fixture(browser,options={}){
+ const page=await browser.newPage({viewport:{width:1000,height:800}}),errors=[],requests=[];
+ page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
+ await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:'<main id="interface-layer"></main>'}):r.abort());
+ await page.goto('https://fixture.margonem.pl/');requests.length=0;
+ await page.evaluate(({source,dock,options})=>{
+  const noop=()=>{};window.unsafeWindow=window;
+  window.saved={'hunter:engine:v1':{'local:margolab':JSON.stringify({v:1,addons:{hunter:{config:{enabled:true,enemies:true,clanEnemies:true,autoAttack:true,follow:true,hotkeyStart:'',hotkeyStop:''}}}})}};
+  window.GM_getValue=(k,d)=>saved[k]??d;window.GM_setValue=(k,v)=>saved[k]=structuredClone(v);
+  localStorage.setItem('margolab','foreign-settings');window.__mlAddonList={sentinel:true,entries:{foreign:{title:'Inny dodatek'}}};window.foreign=__mlAddonList;
+  window.stats={attacks:0,marks:{},removed:[],moves:[],catchWrites:[],widgets:[],defaultSet:{native:{title:'Gra'}},events:new Map()};
+  window.API={addCallbackToEvent:(name,fn)=>{if(!stats.events.has(name))stats.events.set(name,new Set());stats.events.get(name).add(fn)},removeCallbackToEvent:(name,fn)=>stats.events.get(name)?.delete(fn)};
+  window._g=q=>{stats.moves.push(q);throw Error('Unexpected game request: '+q)};
+  window.hero={id:100,nick:'Tester',lvl:150,prof:'w',x:10,y:10};
+  window.g={item:{},npc:{},other:{},lock:{check:()=>false,add:noop,remove:noop}};
+  function jq(s){const nodes=typeof s==='string'?[...document.querySelectorAll(s)]:s instanceof Element?[s]:[];const out={length:nodes.length,find:t=>jq(t),on:noop,off:noop,css:noop,attr:()=>null,is:()=>true,each:fn=>nodes.forEach((e,i)=>fn(i,e)),get:i=>nodes[i],first:()=>jq(nodes[0]),append:x=>{for(const n of nodes)n.append(x instanceof Element?x:document.createTextNode(String(x)))}};nodes.forEach((n,i)=>out[i]=n);return out}
+  window.$=window.jQuery=s=>new Proxy(jq(s),{get(o,k){if(k in o)return o[k];return ()=>o}});
+  window.players={};
+  window.addPlayer=(id,relation,x,y)=>players[id]={d:{id,nick:'Cel '+id,lvl:150,prof:'w',x,y,relation},addColorMark:(color,key)=>stats.marks[id]={color,key},deleteRedMark:()=>{delete stats.marks[id];stats.removed.push(id)}};
+  addPlayer(200,3,11,10);addPlayer(201,6,14,10);addPlayer(202,1,10,10);
+  window.makeEngine=()=>{
+   const engine={allInit:true,dead:false,hero:{d:hero,markOtherObj:null,heroAtackOtherRequest:()=>stats.attacks++,autoGoTo:(...a)=>stats.moves.push(a)},map:{d:{id:1,name:'Mapa',x:64,y:64,pvp:2}},apiData:{},interface:{get$interfaceLayer:()=>$('#interface-layer')},items:{fetchLocationItems:()=>[],getItemById:()=>null},communication:{parseJSON:p=>p},lock:g.lock,battle:{isBattleShow:()=>false},others:{check:()=>players,getById:id=>players[id]},widgetManager:{getDefaultWidgetSet:()=>stats.defaultSet,createOneWidget:(...a)=>stats.widgets.push(a)}};
+   Object.defineProperty(engine,'catchChar',{get:()=>({id:'manual-follow'}),set:v=>stats.catchWrites.push(v),configurable:true});return engine;
+  };
+  if(!options.si)window.Engine=makeEngine();
+  window.install=()=>new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',source)({register:d=>d.start()},window,GM_getValue,GM_setValue);
+  window.installDock=()=>new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:d=>window.__gogatkiTileDock=d.create()},window,GM_getValue,GM_setValue);
+  install();
+ },{source,dock,options});
+ const host=page.locator('#gogatki-hunter'),gear=host.getByRole('button',{name:'Opcje Łowcy'}),action=host.locator('.hunter-action');
+ const open=async()=>{if(await host.locator('.panel').evaluate(e=>e.classList.contains('collapsed')))await gear.click()};
+ const ready=async()=>{await action.waitFor({state:'attached'});await open()};
+ return{page,host,gear,action,open,ready,errors,requests,async done(){await page.evaluate(()=>window.__gogatkiHunter?.destroy());assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await page.close()}};
+}
+(async()=>{
+ const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+ try{
+  const f=await fixture(browser);const {page,host,gear,action}=f;await f.ready();
+  assert.equal(await host.locator('input[type=checkbox]').count(),3);
+  assert.equal(await host.locator('.panel').evaluate(e=>e.getBoundingClientRect().width),242);
+  assert.doesNotMatch(await host.locator('.native-settings').textContent(),/gonienie|pościg/i);
+  assert.equal(await page.evaluate(()=>JSON.parse(saved['hunter:engine:v1']['local:margolab']).addons.hunter.config.follow),false,'Old pursuit setting is cleared before running');
+  assert.equal(await page.evaluate(()=>stats.attacks),0,'Hunting starts manually');
+  assert.equal(await page.evaluate(()=>__mlAddonList===foreign&&__mlAddonList.sentinel&&!__mlAddonList.entries.hunter),true);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(stats.defaultSet)),['native']);assert.deepEqual(await page.evaluate(()=>stats.widgets),[]);
+  await action.click();await page.waitForFunction(()=>stats.attacks>0);
+  assert.deepEqual(await page.evaluate(()=>stats.marks[200]),{color:'red',key:'OTHER_ATTACK'});
+  assert.equal(await page.evaluate(()=>stats.marks[202]),undefined,'Neutral players are not hunted');
+  await page.evaluate(()=>{players[200].d.x=30;players[201].d.x=40;stats.attacks=0});
+  await page.waitForTimeout(650);
+  assert.equal(await page.evaluate(()=>stats.attacks),0,'No attack when the target is out of range');
+  assert.deepEqual(await page.evaluate(()=>stats.moves),[]);assert.deepEqual(await page.evaluate(()=>stats.catchWrites),[]);
+  assert.deepEqual(await page.evaluate(()=>Engine.catchChar),{id:'manual-follow'},'Addon does not overwrite manual pursuit state');
+  await host.locator('[data-setting=enemies]').uncheck();await page.waitForFunction(()=>!!stats.marks[201]);
+  assert.equal(await page.evaluate(()=>stats.marks[200]),undefined);
+  await action.click();assert.equal(await page.evaluate(()=>Object.keys(stats.marks).length),0);
+  await host.locator('[data-setting=enemies]').check();
+  await host.locator('[data-setting=autoAttack]').uncheck();await page.evaluate(()=>{players[200].d.x=11;stats.attacks=0});
+  await action.click();await page.waitForFunction(()=>!!stats.marks[200]);await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(()=>stats.attacks),0,'Marking still works with automatic attacks disabled');await action.click();
+  await host.locator('[data-setting=autoAttack]').check();
+  const shortcuts=host.locator('.option-container .button');
+  await shortcuts.nth(0).click();await page.keyboard.press('x');
+  await shortcuts.nth(1).click();await page.keyboard.press('j');
+  assert.deepEqual(await page.evaluate(()=>{const c=JSON.parse(saved['hunter:engine:v1']['local:margolab']).addons.hunter.config;return[c.hotkeyStart,c.hotkeyStop,c.follow]}),['X','J',false]);
+  await page.mouse.click(5,5);await page.keyboard.press('x');await page.waitForFunction(()=>!!stats.marks[200]);
+  await page.keyboard.press('j');assert.equal(await page.evaluate(()=>Object.keys(stats.marks).length),0);
+  await page.evaluate(()=>{const h=document.createElement('div');h.id='editor';h.attachShadow({mode:'open'}).innerHTML='<input aria-label="Edytor">';document.body.append(h)});
+  await page.locator('#editor input').fill('x');await page.keyboard.press('x');await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(()=>Object.keys(stats.marks).length),0,'Hotkeys are ignored in Shadow DOM inputs');
+  await page.mouse.click(5,5);await action.click();
+  await gear.dispatchEvent('contextmenu');await page.evaluate(()=>installDock());
+  await page.waitForFunction(()=>__gogatkiTileDock?.isDocked(document.getElementById('gogatki-hunter')));
+  await page.evaluate(()=>stats.attacks=0);await page.waitForFunction(()=>stats.attacks>0);
+  const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Łowca/});assert.equal(await tile.count(),1);
+  await tile.click();assert.equal(await action.isVisible(),true);await tile.click();assert.equal(await action.isVisible(),false);
+  await page.evaluate(()=>install());assert.equal(await host.count(),1,'One instance only');
+  await page.evaluate(()=>{window.__gogatkiTileDock.destroy();delete window.__gogatkiTileDock;window.__gogatkiHunter.destroy()});
+  assert.equal(await host.count(),0);assert.equal(await page.evaluate(()=>Object.keys(stats.marks).length),0);
+  const count=await page.evaluate(()=>stats.attacks);await page.waitForTimeout(400);assert.equal(await page.evaluate(()=>stats.attacks),count,'Cleanup stops attack loops');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('margolab')),'foreign-settings');
+  await page.evaluate(()=>install());await f.ready();assert.deepEqual(await shortcuts.allTextContents(),['X','J']);
+  assert.equal(await page.evaluate(()=>JSON.parse(saved['hunter:engine:v1']['local:margolab']).addons.hunter.config.follow),false);
+  await f.done();
+  const si=await fixture(browser,{si:true});await si.open();assert.match(await si.host.locator('.notice').textContent(),/NI/);
+  await si.page.evaluate(()=>window.Engine=makeEngine());await si.ready();assert.equal(await si.host.locator('input[type=checkbox]').count(),3);
+  await si.page.setViewportSize({width:230,height:480});await si.page.waitForTimeout(100);
+  const rect=await si.host.boundingBox();assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=231&&rect.y+rect.height<=481);
+  await si.done();
+  console.log('PASS Łowca: native marks/attacks, filters, no pursuit with stale settings, shortcuts, typing guard, global storage, isolated widgets, dock, restart, SI/late NI and cleanup.');
+ }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});
