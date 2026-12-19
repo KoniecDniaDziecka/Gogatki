@@ -49,7 +49,7 @@ async function completed(f,count){await f.page.waitForFunction(count=>document.g
             }
             {
                 const f=await setup(browser,mode,{1:item(1,30,'g'),2:item(2,20,'d'),3:item(3,100,'d'),4:item(4,20,'d',{stat:'amount=20;capacity=100;bind=2'})});
-                await f.host.getByLabel('Tylko do połączenia z torbami',{exact:true}).check();
+                await f.host.getByLabel('Tylko do połączenia',{exact:true}).check();
                 await f.host.locator('.depot-group summary').click({button:'right'});await completed(f,1);
                 assert.deepEqual(await f.page.evaluate(()=>test.withdrawals),['depo&get=2'],'Filtered PPM withdraws only matching partial stacks');
                 assert.deepEqual(await f.page.evaluate(()=>[test.items[3].loc,test.items[4].loc]),['d','d']);
@@ -60,6 +60,22 @@ async function completed(f,count){await f.page.waitForFunction(count=>document.g
                 await f.host.locator('.depot-group summary').click({button:'right'});await completed(f,2);
                 assert.equal(await f.page.evaluate(()=>test.qty(test.items[1])),45,'A merged native withdrawal is acknowledged by quantity gain');
                 assert.equal(await f.page.evaluate(()=>test.maxActive),1);await f.done();
+            }
+            {
+                const f=await setup(browser,mode,{2:item(2,20,'d'),3:item(3,30,'d'),4:item(4,100,'d')});
+                await f.host.getByLabel('Tylko do połączenia',{exact:true}).check();
+                await f.host.locator('.depot-group summary').click({button:'right'});await completed(f,2);
+                assert.deepEqual(await f.page.evaluate(()=>test.withdrawals),['depo&get=2','depo&get=3'],'General filtered PPM also withdraws depot-only pairs');
+                assert.equal(await f.page.evaluate(()=>test.items[4].loc),'d','Full stacks stay in depot');
+                await f.done();
+            }
+            {
+                const f=await setup(browser,mode,{2:item(2,20,'d'),3:item(3,30,'d')});
+                await f.host.getByLabel('Tylko do połączenia',{exact:true}).check();
+                await f.page.evaluate(()=>{test.items[3].stat='amount=100;capacity=100;bind=1';});
+                await f.host.locator('.depot-group summary').click({button:'right'});
+                assert.equal(await f.page.evaluate(()=>test.withdrawals.length),0,'A stale depot-only match cannot withdraw a lone partial stack');
+                await f.done();
             }
             {
                 const f=await setup(browser,mode,{1:item(1,20,'g'),2:item(2,30,'d'),3:item(3,10,'d')},{error:true});
@@ -93,7 +109,7 @@ async function completed(f,count){await f.page.waitForFunction(count=>document.g
         }
         {
             const f=await setup(browser,'NI',{1:item(1,30,'g'),2:item(2,20,'d')});
-            await f.host.getByLabel('Tylko do połączenia z torbami',{exact:true}).check();
+            await f.host.getByLabel('Tylko do połączenia',{exact:true}).check();
             await f.page.evaluate(()=>{test.items[2].stat='amount=100;capacity=100;bind=1';});
             await f.host.locator('.depot-group summary').click({button:'right'});
             assert.equal(await f.page.evaluate(()=>test.withdrawals.length),0,'Revalidate stale results before sending');await f.done();

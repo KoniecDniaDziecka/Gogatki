@@ -1,4 +1,4 @@
-// Stos+ 1.4.1 — torby i wyszukiwanie w depozycie; bag merging adapted from Dark-Sad itemMerge.
+// Stos+ 1.4.2 — torby i wyszukiwanie w depozycie; bag merging adapted from Dark-Sad itemMerge.
 GogatkiRuntime.register({
     id:'stos-plus',name:'Stos+',
     description:'Łączenie stosów w torbach, wyszukiwanie w depozycie i porównanie stosów.',
@@ -94,7 +94,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         <p class="depot-operation" aria-live="polite" hidden></p>
         <label class="depot-query">Szukaj w depozycie<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label>
         <label><input type="checkbox" class="depot-exact"> Tylko identyczne właściwości</label>
-        <label><input type="checkbox" class="depot-matches"> Tylko do połączenia z torbami</label>
+        <label><input type="checkbox" class="depot-matches"> Tylko do połączenia</label>
         <p class="depot-status" aria-live="polite">Otwórz depozyt i kliknij „Sprawdź depozyt”.</p>
         <small>PPM na grupie: wyjmij przedmioty. Z filtrem: tylko pasujące stosy. Wyniki obejmują wczytane zakładki. Brakującą zakładkę otwórz i sprawdź ponownie. Bez wpisanej nazwy: duplikaty i stosy do połączenia.</small>
         <div class="depot-results"></div>`;
@@ -174,8 +174,9 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         if (!grouped) grouped = buildGroups();
         const text = normalizeName(query.value);
         return grouped.filter(g => (!text || normalizeName(g.name).includes(text)) &&
-            (!matches.checked || g.matching.size) && (text || g.depot.length > 1 || g.matching.size));
+            (!matches.checked || mergeable(g)) && (text || g.depot.length > 1 || mergeable(g)));
     }
+    function mergeable(group) {return group.matching.size>0 || group.duplicateMatches.size>0;}
     function buildGroups() {
         const byName = new Map(), bags = new Map(), partialBags = new Map(), partialDepot = new Map();
         for (const item of inventory) {
@@ -201,7 +202,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
                 if (partialDepot.get(stack.key) > 1) group.duplicateMatches.add(stack.key);
             }
         }
-        return [...byName.values()].sort((a,b) => Number(!!b.matching.size)-Number(!!a.matching.size) || b.depot.length-a.depot.length || a.name.localeCompare(b.name,'pl'));
+        return [...byName.values()].sort((a,b) => Number(mergeable(b))-Number(mergeable(a)) || b.depot.length-a.depot.length || a.name.localeCompare(b.name,'pl'));
     }
     function position(item, bag) {
         const valid = value => value !== null && value !== undefined && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0;
@@ -220,6 +221,8 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
     function groupNode(group) {
         const node = doc.createElement('details'); node.className = 'depot-group'; node.dataset.key = group.key;
         const summary = doc.createElement('summary'), name = doc.createElement('span'), note = doc.createElement('span');
+        const depotRows=matches.checked?group.depot.filter(item=>{const s=partial(item);return s&&(group.matching.has(s.key)||group.duplicateMatches.has(s.key));}):group.depot;
+        const bagRows=matches.checked?group.bag.filter(item=>{const s=partial(item);return s&&group.matching.has(s.key);}):group.bag;
         const displayedIdentity=identity(),displayedEngine=page.Engine;
         const take=()=>{
             if(disposed || withdrawal.busy || !node.isConnected)return;
@@ -227,11 +230,27 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
             const onlyMatches=matches.checked;
             try{
                 const current=readDepot(),bagKeys=()=>new Set(bagItems().map(partial).filter(Boolean).map(stack=>stack.key));
+                const depotPartners=new Map();
+                if(onlyMatches)for(const item of current){
+                    const stack=partial(item);if(!stack)continue;
+                    if(!depotPartners.has(stack.key))depotPartners.set(stack.key,new Set());
+                    depotPartners.get(stack.key).add(item.id);
+                }
+                function hasDepotPartner(source){
+                    const partners=depotPartners.get(source.key);if(!partners)return false;
+                    for(const id of partners){
+                        if(id===source.id)continue;
+                        const item=readItem(id),stack=partial(item);
+                        if(item?.loc==='d'&&stack?.key===source.key)return true;
+                        partners.delete(id);
+                    }
+                    return false;
+                }
                 const eligible=(item,keys)=>{
                     if(groupKey(item)!==group.key)return false;
                     if(!onlyMatches)return true;
                     const source=partial(item);
-                    return source && keys.has(source.key);
+                    return source && (keys.has(source.key)||hasDepotPartner(source));
                 };
                 // Re-read the group before a click and revalidate each ID before sending.
                 const initialKeys=onlyMatches?bagKeys():null;
@@ -250,9 +269,9 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         }catch{}
         if(imageURL){const img=doc.createElement('img');img.src=imageURL;img.alt='';img.loading='lazy';img.decoding='async';img.addEventListener('error',()=>{visual.innerHTML=fallback;},{once:true});visual.append(img);}
         else visual.innerHTML=fallback;
-        name.textContent = group.name; note.className = 'depot-note'; note.dataset.match = String(!!group.matching.size);
-        const matchingBags = group.bag.filter(item => {const s=partial(item);return s && group.matching.has(s.key);});
-        note.textContent = `Depo: ${group.depot.reduce((n,i)=>n+amount(i),0)} szt. · ${group.depot.length} poz.` +
+        name.textContent = group.name; note.className = 'depot-note'; note.dataset.match = String(mergeable(group));
+        const matchingBags = bagRows.filter(item => {const s=partial(item);return s && group.matching.has(s.key);});
+        note.textContent = `Depo: ${depotRows.reduce((n,i)=>n+amount(i),0)} szt. · ${depotRows.length} poz.` +
             (group.matching.size ? ` · do połączenia z torbami (${matchingBags.length} stosów)` : group.duplicateMatches.size ? ' · stosy do połączenia w depo' : group.depot.every(isExcluded) ? ' · wykluczone w Stos+' : ' · brak pasujących niepełnych stosów');
         const description=doc.createElement('span');description.className='depot-info';description.append(name,note);
         summary.append(visual,description); node.append(summary);
@@ -260,7 +279,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         node.addEventListener('toggle', () => {
             if (!node.open || filled) return;
             filled = true;
-            const list = doc.createElement('ul'), entries = [...group.depot.map(item=>[item,false]), ...group.bag.map(item=>[item,true])];
+            const list = doc.createElement('ul'), entries = [...depotRows.map(item=>[item,false]), ...bagRows.map(item=>[item,true])];
             let count = 0;
             const more = doc.createElement('button'); more.type='button'; more.textContent='Pokaż kolejne pozycje';
             function append() {
@@ -278,7 +297,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         if (!snapshot) return;
         const found = groups(), open = new Set([...results.querySelectorAll('.depot-group[open]')].map(n=>n.dataset.key));
         results.replaceChildren();
-        status.textContent = `Wczytane pozycje depo: ${snapshot.length}. Wyniki: ${found.length}. Pasujące z torbami: ${found.filter(g=>g.matching.size).length}.`;
+        status.textContent = `Wczytane pozycje depo: ${snapshot.length}. Wyniki: ${found.length}. Do połączenia: ${found.filter(mergeable).length}.`;
         let count = 0;
         const more = doc.createElement('button'); more.type='button'; more.textContent='Pokaż kolejne wyniki';
         function append() {
@@ -420,7 +439,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
     }
     function inspectBags() {
         // Ręczny, lokalny odczyt. Nie wysyła poleceń do gry ani nie przenosi przedmiotów.
-        const snapshot = { schema: 1, version: '1.4.1', interface: page.Engine ? 'NI' : 'SI',
+        const snapshot = { schema: 1, version: '1.4.2', interface: page.Engine ? 'NI' : 'SI',
             createdAt: new Date().toISOString(), excludedNames: [...excludedNames], sources: {} };
         const ids = new Set();
         const scalarStats = value => value && typeof value === 'object'

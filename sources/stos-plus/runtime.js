@@ -104,7 +104,7 @@
     }
     function inspectBags() {
         // Ręczny, lokalny odczyt. Nie wysyła poleceń do gry ani nie przenosi przedmiotów.
-        const snapshot = { schema: 1, version: '1.4.1', interface: page.Engine ? 'NI' : 'SI',
+        const snapshot = { schema: 1, version: '1.4.2', interface: page.Engine ? 'NI' : 'SI',
             createdAt: new Date().toISOString(), excludedNames: [...excludedNames], sources: {} };
         const ids = new Set();
         const scalarStats = value => value && typeof value === 'object'
