@@ -1,21 +1,102 @@
-// Stos+ 1.4.0 — torby i wyszukiwanie w depozycie; bag merging adapted from Dark-Sad itemMerge.
+// Stos+ 1.4.1 — torby i wyszukiwanie w depozycie; bag merging adapted from Dark-Sad itemMerge.
 GogatkiRuntime.register({
     id:'stos-plus',name:'Stos+',
     description:'Łączenie stosów w torbach, wyszukiwanie w depozycie i porównanie stosów.',
     start(){
-// Read-only search adapted from the earlier Gogatki Depo+ grouping and positions.
-// Sort/move/withdraw operations remain owned by the separate depot addon.
-function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, info, statsOf, normalizeName, isExcluded, isCollapsed, place}) {
+// Sequential depot withdrawal adapted from the previous Gogatki Depo+ controller.
+function createStosDepotWithdrawal({page, readItem, bagItems, props, statsOf, amount, openDepot, identity, canStart, onBusy, onStatus, onDone}) {
+    let batch = null, transfer = null, disposed = false;
+    function stackKey(item) {
+        const stats = statsOf(item.stat), field = stats.amount !== undefined ? 'amount' : stats.ammo !== undefined ? 'ammo' : '';
+        return `${item.tpl ?? item.name}|${field}|${props(item)}`;
+    }
+    function bagTotal(item) {
+        const key = stackKey(item);
+        return bagItems().filter(i=>stackKey(i)===key).reduce((sum,i)=>sum+amount(i),0);
+    }
+    function valid(run) {
+        if (disposed || batch !== run || run.cancelled) throw Error('Wyjmowanie zatrzymane.');
+        if (identity() !== run.identity || page.Engine !== run.engine) throw Error('Zmieniono postać lub silnik gry.');
+        if (!openDepot()) throw Error('Depozyt został zamknięty.');
+        if ((page.Engine?.lock || page.g?.lock)?.check?.('battle')) throw Error('Rozpoczęła się walka.');
+        if (typeof page._g !== 'function') throw Error('Gra nie udostępnia wyjmowania przedmiotów.');
+    }
+    function stop(message='Zatrzymano wyjmowanie.') {
+        if (!batch || batch.cancelled) return;
+        batch.cancelled=true;
+        transfer?.reject(Error(message));
+        batch.endDelay?.();
+        onStatus(message);
+    }
+    function text(value) {
+        if (typeof value === 'string') return value.replace(/<[^>]*>/g,'').slice(0,300);
+        return value && typeof value === 'object' ? text(value.message || value.text || value.msg) : '';
+    }
+    function observe(packet) {
+        const entry=transfer;if(!entry)return;
+        const detail=text(packet.error || packet.alert || packet.warning || packet.w);
+        if(packet.t==='reload' || packet.e==='error' || packet.error || packet.alert || packet.warning || packet.ask || packet.w==='error' || /(?:brak|nie ma|nie masz|za mało).*(?:miejsc|woln)|torb.*pełn/i.test(detail)) {
+            entry.reject(Error(detail || 'Gra zatrzymała wyjmowanie.'));return;
+        }
+        const updates=Object.entries(packet.item || {});
+        const patch=updates.find(([id,raw])=>Number(raw?.id ?? id)===entry.item.id)?.[1];
+        if(patch?.del)entry.deleted=true;
+        if(patch && !patch.del && (patch.loc==='g' || readItem(entry.item.id)?.loc==='g')) {entry.resolve();return;}
+        // A deletion alone is not an acknowledgement: the game may have merged
+        // the stack into another bag ID. Require the corresponding quantity gain.
+        if(entry.deleted && updates.length && bagTotal(entry.item)>=entry.before+amount(entry.item))entry.resolve();
+    }
+    function withdraw(item,run) {
+        valid(run);
+        return new Promise((resolve,reject)=>{
+            const entry={item,before:bagTotal(item),deleted:false,timer:null,
+                resolve(){if(transfer!==entry)return;page.clearTimeout(entry.timer);transfer=null;resolve();},
+                reject(error){if(transfer!==entry)return;page.clearTimeout(entry.timer);transfer=null;reject(error);}};
+            transfer=entry;
+            entry.timer=page.setTimeout(()=>entry.reject(Error('Brak potwierdzenia wyjęcia. Sprawdź przedmiot w torbie; żądanie nie będzie ponawiane.')),10000);
+            try{page._g('depo&get='+item.id);}catch(error){entry.reject(error);}
+        });
+    }
+    async function start(items,accept,name) {
+        if(disposed || batch)return;
+        if(!canStart()){onStatus('Trwa inna operacja Stos+. Spróbuj po jej zakończeniu.');return;}
+        if(!items.length){onStatus('Brak pasujących przedmiotów do wyjęcia. Sprawdź depozyt ponownie.');onDone();return;}
+        const run={identity:identity(),engine:page.Engine,cancelled:false,completed:0,endDelay:null};
+        batch=run;onBusy(true);
+        const monitor=page.setInterval(()=>{try{valid(run);}catch(error){stop(error.message);}},100);
+        try{
+            for(const selected of items){
+                valid(run);
+                const item=readItem(selected.id);
+                if(!item || item.loc!=='d' || !accept(item,selected))continue;
+                onStatus(`Wyjmowanie: ${name} · ${run.completed}/${items.length}`);
+                await withdraw(item,run);run.completed++;valid(run);
+                if(run.completed<items.length)await new Promise(resolve=>{
+                    const timer=page.setTimeout(finish,150);
+                    function finish(){page.clearTimeout(timer);run.endDelay=null;resolve();}run.endDelay=finish;
+                });
+            }
+            onStatus(`Wyjęto: ${run.completed}/${items.length}.`);
+        }catch(error){if(!run.cancelled)onStatus(`Wyjęto: ${run.completed}/${items.length}. ${error.message}`);}
+        finally{page.clearInterval(monitor);if(batch===run)batch=null;if(!disposed){onBusy(false);onDone();}}
+    }
+    return {start,observe,stop,get busy(){return !!batch;},destroy(){disposed=true;stop();}};
+}
+
+// Search, item icons and group withdrawal adapted from the earlier Gogatki Depo+.
+function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, info, statsOf, normalizeName, isExcluded, isCollapsed, identity, canStart, onBusy, place}) {
     const doc = page.document;
     const section = doc.createElement('details'); section.className = 'depot-search';
     section.open = true;
     section.innerHTML = `<summary>Depozyt — wyszukiwanie i stosy</summary>
         <button type="button" class="depot-scan">Sprawdź depozyt</button>
+        <button type="button" class="depot-stop" hidden>Stop wyjmowania</button>
+        <p class="depot-operation" aria-live="polite" hidden></p>
         <label class="depot-query">Szukaj w depozycie<input type="search" maxlength="120" placeholder="Nazwa przedmiotu"></label>
         <label><input type="checkbox" class="depot-exact"> Tylko identyczne właściwości</label>
         <label><input type="checkbox" class="depot-matches"> Tylko do połączenia z torbami</label>
         <p class="depot-status" aria-live="polite">Otwórz depozyt i kliknij „Sprawdź depozyt”.</p>
-        <small>Wyniki obejmują wczytane zakładki. Brakującą zakładkę otwórz i sprawdź ponownie. Bez wpisanej nazwy: duplikaty i stosy do połączenia.</small>
+        <small>PPM na grupie: wyjmij przedmioty. Z filtrem: tylko pasujące stosy. Wyniki obejmują wczytane zakładki. Brakującą zakładkę otwórz i sprawdź ponownie. Bez wpisanej nazwy: duplikaty i stosy do połączenia.</small>
         <div class="depot-results"></div>`;
     mount.append(section);
     const query = section.querySelector('input[type=search]'), exact = section.querySelector('.depot-exact');
@@ -25,6 +106,19 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
     try { saved = GM_getValue('stos-plus:depot-search:v1', null) ?? GM_getValue('depo-plus:global:v1', {}); } catch {}
     exact.checked = saved?.exact === true; matches.checked = saved?.onlyMergeable === true;
     let scanned = false, dirty = false, timer = null, disposed = false, snapshot = null, inventory = [], grouped = null;
+    const operation=section.querySelector('.depot-operation'), stopButton=section.querySelector('.depot-stop');
+    function say(message){operation.hidden=false;operation.textContent=message;}
+    function controls(){
+        for(const node of [query,exact,matches,section.querySelector('.depot-scan'),...results.querySelectorAll('.depot-take')])node.disabled=withdrawal.busy;
+        stopButton.hidden=!withdrawal.busy;onBusy();
+    }
+    function readItem(id){
+        let native;try{native=page.Engine?.items?.getItemById?.(id) || page.g?.item?.[id];}catch{}
+        return data(native || cachedItems().get(id),id);
+    }
+    const withdrawal=createStosDepotWithdrawal({page,readItem,bagItems,props,statsOf,amount,openDepot,identity,canStart,
+        onBusy:controls,onStatus:say,onDone(){if(disposed || !scanned)return;dirty=true;if(visible())scan();}});
+    stopButton.addEventListener('click',()=>withdrawal.stop());
     function visible() { return section.open && !isCollapsed(); }
     function openDepot() {
         if ([...doc.querySelectorAll('.depo-clan,.clan_depo')].some(node => node.getClientRects().length && page.getComputedStyle(node).visibility !== 'hidden')) return false;
@@ -94,8 +188,8 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         for (const item of snapshot || []) {
             if (!item.name) continue;
             const key = groupKey(item);
-            if (!byName.has(key)) byName.set(key, {key, name:String(item.name), depot:[], bag:bags.get(key) || [], matching:new Set(), duplicateMatches:new Set()});
-            byName.get(key).depot.push(item);
+            if (!byName.has(key)) byName.set(key, {key, name:String(item.name), icon:item.icon, depot:[], bag:bags.get(key) || [], matching:new Set(), duplicateMatches:new Set()});
+            const group=byName.get(key);group.depot.push(item);if(!group.icon)group.icon=item.icon;
             const stack = partial(item);
             if (stack) partialDepot.set(stack.key, (partialDepot.get(stack.key) || 0) + 1);
         }
@@ -126,11 +220,42 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
     function groupNode(group) {
         const node = doc.createElement('details'); node.className = 'depot-group'; node.dataset.key = group.key;
         const summary = doc.createElement('summary'), name = doc.createElement('span'), note = doc.createElement('span');
+        const displayedIdentity=identity(),displayedEngine=page.Engine;
+        const take=()=>{
+            if(disposed || withdrawal.busy || !node.isConnected)return;
+            if(identity()!==displayedIdentity || page.Engine!==displayedEngine){say('Zmieniono postać. Sprawdź depozyt ponownie.');return;}
+            const onlyMatches=matches.checked;
+            try{
+                const current=readDepot(),bagKeys=()=>new Set(bagItems().map(partial).filter(Boolean).map(stack=>stack.key));
+                const eligible=(item,keys)=>{
+                    if(groupKey(item)!==group.key)return false;
+                    if(!onlyMatches)return true;
+                    const source=partial(item);
+                    return source && keys.has(source.key);
+                };
+                // Re-read the group before a click and revalidate each ID before sending.
+                const initialKeys=onlyMatches?bagKeys():null;
+                void withdrawal.start(current.filter(item=>eligible(item,initialKeys)),(item,selected)=>eligible(item,onlyMatches?bagKeys():null) && (!onlyMatches || props(item)===props(selected)),group.name);
+            }catch(error){say('Nie udało się rozpocząć wyjmowania: '+error.message);}
+        };
+        summary.title=matches.checked?'PPM: wyjmij pasujące stosy do połączenia':'PPM: wyjmij wszystkie pozycje tej grupy';
+        node.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();take();});
+        const visual=doc.createElement('span');visual.className='depot-icon';visual.setAttribute('aria-hidden','true');
+        const fallback='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 5v9l9 5 9-5V8M12 13v9"/></svg>';
+        let imageURL;
+        if(typeof group.icon==='string' && group.icon)try{
+            const base=new page.URL(page.CFG?.a_ipath || page.CFG?.ipath || page.location.href,page.location.href);
+            const url=new page.URL(group.icon,base);
+            if(['https:','http:'].includes(url.protocol) || /^data:image\//i.test(url.href))imageURL=url.href;
+        }catch{}
+        if(imageURL){const img=doc.createElement('img');img.src=imageURL;img.alt='';img.loading='lazy';img.decoding='async';img.addEventListener('error',()=>{visual.innerHTML=fallback;},{once:true});visual.append(img);}
+        else visual.innerHTML=fallback;
         name.textContent = group.name; note.className = 'depot-note'; note.dataset.match = String(!!group.matching.size);
         const matchingBags = group.bag.filter(item => {const s=partial(item);return s && group.matching.has(s.key);});
         note.textContent = `Depo: ${group.depot.reduce((n,i)=>n+amount(i),0)} szt. · ${group.depot.length} poz.` +
             (group.matching.size ? ` · do połączenia z torbami (${matchingBags.length} stosów)` : group.duplicateMatches.size ? ' · stosy do połączenia w depo' : group.depot.every(isExcluded) ? ' · wykluczone w Stos+' : ' · brak pasujących niepełnych stosów');
-        summary.append(name,note); node.append(summary);
+        const description=doc.createElement('span');description.className='depot-info';description.append(name,note);
+        summary.append(visual,description); node.append(summary);
         let filled = false;
         node.addEventListener('toggle', () => {
             if (!node.open || filled) return;
@@ -143,7 +268,9 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
                 for (;count<end;count++) fragment.append(itemLine(entries[count][0],group,entries[count][1]));
                 list.append(fragment); more.hidden=count>=entries.length;
             }
-            more.addEventListener('click',append); node.append(list,more); append(); place();
+            const takeButton=doc.createElement('button');takeButton.type='button';takeButton.className='depot-take';
+            takeButton.textContent=matches.checked?'Wyjmij pasujące stosy':'Wyjmij wszystkie';takeButton.disabled=withdrawal.busy;takeButton.addEventListener('click',take);
+            more.addEventListener('click',append); node.append(list,more,takeButton); append(); place();
         });
         return node;
     }
@@ -162,7 +289,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         more.addEventListener('click',append);results.append(more);append();place();
     }
     function scan() {
-        if (disposed || !visible()) return;
+        if (disposed || !visible() || withdrawal.busy) return;
         if (!openDepot()) {
             snapshot=null;inventory=[];results.replaceChildren();
             status.textContent='Otwórz prywatny depozyt i kliknij „Sprawdź depozyt”.';return;
@@ -172,7 +299,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
     }
     function changed() {
         dirty=true;
-        if (disposed || !scanned || !visible() || timer!==null) return;
+        if (disposed || withdrawal.busy || !scanned || !visible() || timer!==null) return;
         timer=page.setTimeout(()=>{timer=null;scan();},180);
     }
     function resumed() {if (scanned && dirty && visible()) changed();}
@@ -184,7 +311,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         if(dirty)scan();else render();
     });
     section.addEventListener('toggle',()=>{resumed();place();});
-    return {changed,resumed,reset(){page.clearTimeout(timer);timer=null;snapshot=null;inventory=[];grouped=null;scanned=false;dirty=false;results.replaceChildren();status.textContent='Zmieniono postać. Otwórz depozyt i sprawdź ponownie.';},destroy(){disposed=true;page.clearTimeout(timer);section.remove();}};
+    return {changed,resumed,observe:withdrawal.observe,get busy(){return withdrawal.busy;},reset(){withdrawal.stop('Zmieniono postać. Wyjmowanie zatrzymane.');page.clearTimeout(timer);timer=null;snapshot=null;inventory=[];grouped=null;scanned=false;dirty=false;results.replaceChildren();status.textContent='Zmieniono postać. Otwórz depozyt i sprawdź ponownie.';},destroy(){disposed=true;withdrawal.destroy();page.clearTimeout(timer);section.remove();}};
 }
 
 // Adapted from itemMerge in Dark-Sad Panel dodatków 6.2.4:
@@ -255,7 +382,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
             if (!object) return null;
             const d = object.d || object;
             return { id: Number(id), loc: d.loc ?? object.loc, x: d.x ?? object.x, y: d.y ?? object.y,
-                st: d.st ?? object.st, tpl: d.tpl ?? object.tpl, stat: d.stat ?? object.stat, name: d.name ?? object.name };
+                st: d.st ?? object.st, tpl: d.tpl ?? object.tpl, stat: d.stat ?? object.stat, name: d.name ?? object.name, icon:d.icon ?? object.icon };
         } catch { return null; }
     }
     function getItem(id) { return deleted.has(id) ? null : items.get(id) || readEngineItem(id); }
@@ -293,7 +420,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
     }
     function inspectBags() {
         // Ręczny, lokalny odczyt. Nie wysyła poleceń do gry ani nie przenosi przedmiotów.
-        const snapshot = { schema: 1, version: '1.4.0', interface: page.Engine ? 'NI' : 'SI',
+        const snapshot = { schema: 1, version: '1.4.1', interface: page.Engine ? 'NI' : 'SI',
             createdAt: new Date().toISOString(), excludedNames: [...excludedNames], sources: {} };
         const ids = new Set();
         const scalarStats = value => value && typeof value === 'object'
@@ -371,6 +498,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
                 queue.add(id); schedule();
             }
         }
+        depotSearch?.observe(data);
         if (data.depo !== undefined || Object.keys(data.item || {}).length) depotSearch?.changed();
     }
     async function moveOnto(source, target, token) {
@@ -427,8 +555,9 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         }
         if (!disposed && token === epoch) notify(count ? `Połączono stosy: ${count}.` : 'Nie ma czego łączyć.');
     }
-    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy; root.querySelector('.stop').disabled = !busy; } }
+    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy || !!depotSearch?.busy; root.querySelector('.stop').disabled = !busy; } }
     async function run(manual) {
+        if (depotSearch?.busy) {if(!manual)schedule();return;}
         if (page.__gogatkiDepoPlus?.isBagOperationBusy?.()) { if (manual) report('Trwa łączenie w depozycie.'); else schedule(); return; }
         if (busy || disposed || !heroId() || (!manual && !state.automatic)) return;
         if (typeof page._g !== 'function') { report('Gra nie udostępnia teraz przenoszenia przedmiotów.'); return; }
@@ -455,6 +584,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
             if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
             const snapshot = data && typeof data === 'object' ? {
                 ...(data.depo !== undefined && { depo: true }),
+                ...Object.fromEntries(['t','e','error','alert','warning','ask','w'].filter(key=>data[key]!==undefined).map(key=>[key,data[key]])),
                 item: Object.fromEntries(Object.entries(data.item || {}).filter(([, value]) => value && typeof value === 'object').map(([id, value]) => [id, { ...value }]))
             } : null;
             const result = original.apply(this, args);
@@ -492,7 +622,7 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
             main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
             input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
             .bag-report{width:100%;margin-top:6px}.exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
-            .tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}.depot-search{margin:0;padding:0}.depot-search>summary{color:#12c9bd;cursor:pointer;margin-bottom:8px}.depot-scan{width:100%;margin-bottom:8px}.depot-query{display:block}.depot-query input{display:block;appearance:auto;width:100%;min-width:0;margin-top:4px;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}.depot-group{border-top:1px solid #668298;padding:6px 0}.depot-group summary{cursor:pointer;overflow-wrap:anywhere}.depot-group summary>span{display:block}.depot-note{font-size:11px;color:#b1c0cb}.depot-note[data-match=true]{color:#12c9bd}.depot-group ul{padding-left:17px;font-size:11px;color:#b1c0cb}.depot-group li{margin:4px 0}.depot-results>button{width:100%}
+            .tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}.depot-search{margin:0;padding:0}.depot-search>summary{color:#12c9bd;cursor:pointer;margin-bottom:8px}.depot-scan{width:100%;margin-bottom:8px}.depot-query{display:block}.depot-query input{display:block;appearance:auto;width:100%;min-width:0;margin-top:4px;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}.depot-group{border-top:1px solid #668298;padding:6px 0}.depot-group summary{display:flex;align-items:center;gap:7px;cursor:pointer;overflow-wrap:anywhere;list-style:none}.depot-group summary::marker{content:""}.depot-info{flex:1;min-width:0}.depot-info>span{display:block}.depot-icon{flex:none;display:grid;place-items:center;width:32px;height:32px;color:#12c9bd}.depot-icon img,.depot-icon svg{display:block;width:32px;height:32px;object-fit:contain}.depot-stop,.depot-take{width:100%;margin-bottom:6px}.depot-note{font-size:11px;color:#b1c0cb}.depot-note[data-match=true]{color:#12c9bd}.depot-group ul{padding-left:17px;font-size:11px;color:#b1c0cb}.depot-group li{margin:4px 0}.depot-results>button{width:100%}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
         </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
         <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia dotyczą łączenia i porównania stosów.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
@@ -538,7 +668,9 @@ function createStosDepotSearch({page, mount, bagItems, cachedItems, deleted, inf
         root.querySelector('.actions').after(bagReport);
         bagReport.addEventListener('click', () => { try { inspectBags(); } catch { report('Nie udało się zapisać raportu toreb.'); } });
         depotSearch = createStosDepotSearch({page, mount:depotView, bagItems, cachedItems:()=>items,
-            deleted, info, statsOf, normalizeName, isExcluded, isCollapsed:()=>state.collapsed || depotView.hidden, place});
+            deleted, info, statsOf, normalizeName, isExcluded, isCollapsed:()=>state.collapsed || depotView.hidden,
+            identity:()=>page.location.hostname+':'+heroId(),canStart:()=>!busy && !!heroId() && !page.__gogatkiDepoPlus?.isBagOperationBusy?.(),
+            onBusy:()=>{renderBusy();if(!depotSearch?.busy && queue.size)schedule();},place});
         const gear = root.querySelector('.gear');
         gear.addEventListener('click', () => { state.collapsed = !state.collapsed; renderPanel(); save(); });
         gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; renderPanel(); save(); });

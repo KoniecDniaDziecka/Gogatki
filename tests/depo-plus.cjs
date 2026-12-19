@@ -21,7 +21,7 @@ assert.equal(definition.name, 'Depo+');
 const catalogue = JSON.parse(fs.readFileSync(path.join(root, 'gogatki/catalogue.json'), 'utf8'));
 assert.equal(catalogue.modules.filter(m => m.id === 'depo-plus').length, 1);
 assert.ok(catalogue.modules.find(m => m.id === 'depo-plus').url.endsWith('?v=2.0.0'));
-assert.ok(catalogue.modules.find(m => m.id === 'stos-plus').url.endsWith('?v=1.4.0'));
+assert.ok(catalogue.modules.find(m => m.id === 'stos-plus').url.endsWith('?v=1.4.1'));
 
 // A harmless stand-in verifies the adapter's timing, realm and ownership contract.
 // Native MargoLab item operations are retained unchanged, not exercised against a game.

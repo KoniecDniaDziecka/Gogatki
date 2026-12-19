@@ -1,8 +1,8 @@
-"""Build Stos+ inventory stacking and read-only depot search."""
+"""Build Stos+ inventory stacking, depot search and group withdrawal."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-runtime=(root/'sources/stos-plus/depot-search.js').read_text()+'\n'+(root/'sources/stos-plus/runtime.js').read_text()
-module="""// Stos+ 1.4.0 — torby i wyszukiwanie w depozycie; bag merging adapted from Dark-Sad itemMerge.
+runtime='\n'.join((root/'sources/stos-plus'/name).read_text() for name in ['depot-withdrawal.js','depot-search.js','runtime.js'])
+module="""// Stos+ 1.4.1 — torby i wyszukiwanie w depozycie; bag merging adapted from Dark-Sad itemMerge.
 GogatkiRuntime.register({
     id:'stos-plus',name:'Stos+',
     description:'Łączenie stosów w torbach, wyszukiwanie w depozycie i porównanie stosów.',

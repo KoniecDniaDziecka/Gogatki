@@ -66,7 +66,7 @@
             if (!object) return null;
             const d = object.d || object;
             return { id: Number(id), loc: d.loc ?? object.loc, x: d.x ?? object.x, y: d.y ?? object.y,
-                st: d.st ?? object.st, tpl: d.tpl ?? object.tpl, stat: d.stat ?? object.stat, name: d.name ?? object.name };
+                st: d.st ?? object.st, tpl: d.tpl ?? object.tpl, stat: d.stat ?? object.stat, name: d.name ?? object.name, icon:d.icon ?? object.icon };
         } catch { return null; }
     }
     function getItem(id) { return deleted.has(id) ? null : items.get(id) || readEngineItem(id); }
@@ -104,7 +104,7 @@
     }
     function inspectBags() {
         // Ręczny, lokalny odczyt. Nie wysyła poleceń do gry ani nie przenosi przedmiotów.
-        const snapshot = { schema: 1, version: '1.4.0', interface: page.Engine ? 'NI' : 'SI',
+        const snapshot = { schema: 1, version: '1.4.1', interface: page.Engine ? 'NI' : 'SI',
             createdAt: new Date().toISOString(), excludedNames: [...excludedNames], sources: {} };
         const ids = new Set();
         const scalarStats = value => value && typeof value === 'object'
@@ -182,6 +182,7 @@
                 queue.add(id); schedule();
             }
         }
+        depotSearch?.observe(data);
         if (data.depo !== undefined || Object.keys(data.item || {}).length) depotSearch?.changed();
     }
     async function moveOnto(source, target, token) {
@@ -238,8 +239,9 @@
         }
         if (!disposed && token === epoch) notify(count ? `Połączono stosy: ${count}.` : 'Nie ma czego łączyć.');
     }
-    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy; root.querySelector('.stop').disabled = !busy; } }
+    function renderBusy() { if (root) { root.querySelector('.merge').disabled = busy || !!depotSearch?.busy; root.querySelector('.stop').disabled = !busy; } }
     async function run(manual) {
+        if (depotSearch?.busy) {if(!manual)schedule();return;}
         if (page.__gogatkiDepoPlus?.isBagOperationBusy?.()) { if (manual) report('Trwa łączenie w depozycie.'); else schedule(); return; }
         if (busy || disposed || !heroId() || (!manual && !state.automatic)) return;
         if (typeof page._g !== 'function') { report('Gra nie udostępnia teraz przenoszenia przedmiotów.'); return; }
@@ -266,6 +268,7 @@
             if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
             const snapshot = data && typeof data === 'object' ? {
                 ...(data.depo !== undefined && { depo: true }),
+                ...Object.fromEntries(['t','e','error','alert','warning','ask','w'].filter(key=>data[key]!==undefined).map(key=>[key,data[key]])),
                 item: Object.fromEntries(Object.entries(data.item || {}).filter(([, value]) => value && typeof value === 'object').map(([id, value]) => [id, { ...value }]))
             } : null;
             const result = original.apply(this, args);
@@ -303,7 +306,7 @@
             main{padding:8px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin;scrollbar-color:#668298 #171b20}[hidden]{display:none!important}label{display:flex;align-items:center;gap:6px;margin-bottom:7px}input[type=checkbox]{appearance:none;display:grid;place-content:center;width:14px;height:14px;flex:none;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
             input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}.actions{display:flex;gap:5px}.merge{flex:1}p{margin:7px 0 0;font-size:11px;color:#b1c0cb;overflow-wrap:anywhere}
             .bag-report{width:100%;margin-top:6px}.exclusions{display:block}textarea{display:block;width:100%;margin-top:4px;padding:5px;min-height:64px;resize:vertical;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}small{display:block;margin:4px 0 8px;color:#b1c0cb;font-size:11px}
-            .tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}.depot-search{margin:0;padding:0}.depot-search>summary{color:#12c9bd;cursor:pointer;margin-bottom:8px}.depot-scan{width:100%;margin-bottom:8px}.depot-query{display:block}.depot-query input{display:block;appearance:auto;width:100%;min-width:0;margin-top:4px;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}.depot-group{border-top:1px solid #668298;padding:6px 0}.depot-group summary{cursor:pointer;overflow-wrap:anywhere}.depot-group summary>span{display:block}.depot-note{font-size:11px;color:#b1c0cb}.depot-note[data-match=true]{color:#12c9bd}.depot-group ul{padding-left:17px;font-size:11px;color:#b1c0cb}.depot-group li{margin:4px 0}.depot-results>button{width:100%}
+            .tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button{flex:1}.tabs button[aria-selected=true]{border-color:#12c9bd;color:#12c9bd;background:#173838}.depot-search{margin:0;padding:0}.depot-search>summary{color:#12c9bd;cursor:pointer;margin-bottom:8px}.depot-scan{width:100%;margin-bottom:8px}.depot-query{display:block}.depot-query input{display:block;appearance:auto;width:100%;min-width:0;margin-top:4px;padding:5px;background:#252b31;color:#c7d0d9;border:1px solid #668298;border-radius:3px}.depot-group{border-top:1px solid #668298;padding:6px 0}.depot-group summary{display:flex;align-items:center;gap:7px;cursor:pointer;overflow-wrap:anywhere;list-style:none}.depot-group summary::marker{content:""}.depot-info{flex:1;min-width:0}.depot-info>span{display:block}.depot-icon{flex:none;display:grid;place-items:center;width:32px;height:32px;color:#12c9bd}.depot-icon img,.depot-icon svg{display:block;width:32px;height:32px;object-fit:contain}.depot-stop,.depot-take{width:100%;margin-bottom:6px}.depot-note{font-size:11px;color:#b1c0cb}.depot-note[data-match=true]{color:#12c9bd}.depot-group ul{padding-left:17px;font-size:11px;color:#b1c0cb}.depot-group li{margin:4px 0}.depot-results>button{width:100%}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
         </style><section class="panel"><header><strong>Stos+</strong><button class="gear" type="button" aria-label="Stos+ — rozwiń lub zwiń"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button></header>
         <main><label><input type="checkbox" data-option="automatic"> Automatycznie po wyjęciu z depozytu</label><label><input type="checkbox" data-option="toast"> Komunikaty po połączeniu</label><label class="exclusions">Nie łącz — pełna nazwa w osobnym wierszu<textarea data-exclusions rows="3" spellcheck="false"></textarea></label><small>Wykluczenia dotyczą łączenia i porównania stosów.</small><div class="actions"><button class="merge" type="button">Połącz wszystko</button><button class="stop" type="button">Stop</button></div><p role="status"></p></main></section>`;
@@ -349,7 +352,9 @@
         root.querySelector('.actions').after(bagReport);
         bagReport.addEventListener('click', () => { try { inspectBags(); } catch { report('Nie udało się zapisać raportu toreb.'); } });
         depotSearch = createStosDepotSearch({page, mount:depotView, bagItems, cachedItems:()=>items,
-            deleted, info, statsOf, normalizeName, isExcluded, isCollapsed:()=>state.collapsed || depotView.hidden, place});
+            deleted, info, statsOf, normalizeName, isExcluded, isCollapsed:()=>state.collapsed || depotView.hidden,
+            identity:()=>page.location.hostname+':'+heroId(),canStart:()=>!busy && !!heroId() && !page.__gogatkiDepoPlus?.isBagOperationBusy?.(),
+            onBusy:()=>{renderBusy();if(!depotSearch?.busy && queue.size)schedule();},place});
         const gear = root.querySelector('.gear');
         gear.addEventListener('click', () => { state.collapsed = !state.collapsed; renderPanel(); save(); });
         gear.addEventListener('contextmenu', event => { event.preventDefault(); state.collapsed = true; renderPanel(); save(); });

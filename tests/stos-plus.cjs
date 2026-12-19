@@ -77,7 +77,7 @@ if(require.main===module)(async()=>{
                 assert.equal(download.suggestedFilename(),'stos-plus-torby.json');
                 const snapshot=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
                 const all=snapshot.sources[mode==='NI'?'engineAll':'legacy'];
-                assert.equal(snapshot.version,'1.4.0');
+                assert.equal(snapshot.version,'1.4.1');
                 assert.equal(all.items.find(i=>Number(i.id)===1).excludedByName,true);
                 const special=all.items.find(i=>Number(i.id)===2);
                 assert.equal(special.loc,'fixture-special-bag');
