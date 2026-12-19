@@ -8,11 +8,12 @@ let checks=0;
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:800,height:700}}),errors=[],requests=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
+ await page.route('https://fixture-assets.margonem.pl/obrazki/itemy/upg/*_enh_ball.gif',route=>route.fulfill({contentType:'image/gif',body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')}));
  try{
   await page.setContent('<style>body{background:#24272b;color:#cac094}.tip-wrapper{width:240px;background:#171b20;padding:8px}.content span{font-size:35px;color:red}</style>');
   await page.evaluate(source=>{
    window.unsafeWindow=window;window.saved={};window.GM_getValue=(k,d)=>saved[k]??d;window.GM_setValue=(k,v)=>saved[k]=structuredClone(v);
-   window.Engine={hero:{d:{id:1,maxhp:1000}}};window._g=()=>{throw Error('Tooltip must not send commands')};
+   window.Engine={hero:{d:{id:1,maxhp:1000}}};window.CFG={a_ipath:'https://fixture-assets.margonem.pl/'};window._g=()=>{throw Error('Tooltip must not send commands')};
    window.nativeTip=function(item,token){window.context=this;window.token=token;const raw=item.d||item;return '<div class="item-name">'+(raw.name||'Przedmiot')+'</div><div class="item-tip-section"><span class="tip-item-stat-rarity item-rarity legendary">legendarny</span></div><div class="item-tip-section"><span class="tip-item-stat-lvl level-required">Wymagany poziom: 100</span></div>'};
    window.MargoTipsParser={getTip:nativeTip};
    window.install=()=>new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',source)({register:d=>d.start()},window,GM_getValue,GM_setValue);install();
@@ -34,17 +35,20 @@ let checks=0;
     if(upgrade>0&&upgrade<5)expected.push(1960*factor-spent);
     if(upgrade>0)expected.push(Math.floor(spent*.75));
     assert.deepEqual(await nums(s),expected.map(formatted));
-    assert.equal(await s.getAttribute('data-rarity'),rarity);assert.equal(await s.getAttribute('data-upgrade'),String(upgrade));checks+=4;
+    assert.equal(await s.getAttribute('data-rarity'),rarity);assert.equal(await s.getAttribute('data-upgrade'),String(upgrade));
+    const icon={common:'comm',unique:'uniq',heroic:'hero',upgraded:'uniq',legendary:'lege'}[rarity];
+    assert.deepEqual(await s.locator('img.guc-points').evaluateAll(nodes=>[...new Set(nodes.map(n=>n.getAttribute('src')))]),[`https://fixture-assets.margonem.pl/obrazki/itemy/upg/${icon}_enh_ball.gif`]);checks+=5;
    }
   }
   {
    const s=await render(item('legendary',0,{stat:'lvl=227;rarity=legendary'}));
    assert.deepEqual(await nums(s),['407 000','854 700','1 383 800','2 035 000','2 849 000']);
-   assert.equal(await s.locator('.guc-points').count(),5);assert.equal(await s.locator('img').count(),0);
+   assert.equal(await s.locator('.guc-points').count(),5);assert.equal(await s.locator('img').count(),5);
+   assert.deepEqual(await s.locator('.guc-points').first().evaluate(e=>[getComputedStyle(e).width,getComputedStyle(e).height]),['14px','14px']);
    assert.equal(await s.locator('.guc-row').first().evaluate(e=>getComputedStyle(e).fontSize),'11px');
    assert.equal(await s.locator('.guc-row').first().evaluate(e=>getComputedStyle(e).color),'rgb(202, 192, 148)');
    assert.equal(await s.locator('.guc-row').first().evaluate(e=>e.scrollWidth>e.clientWidth),false);
-   await page.screenshot({path:'/workspace/upgrade-tip-fix/tooltip-227.png'});checks+=6;
+   await page.screenshot({path:'/workspace/tooltip-icons/tooltip-227.png'});checks+=7;
   }
   {
    const s=await render(item('upgraded',1,{stat:'lvl=101;rarity=upgraded;enhancement_upgrade_lvl=1'}));
@@ -89,7 +93,7 @@ let checks=0;
   await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide')));
   assert.equal(await page.locator('.guc-item-data,.gogatki-upgrade-costs').count(),0);
   assert.equal(await page.evaluate(()=>MargoTipsParser.getTip===nativeTip),true);
-  assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);checks+=5;
-  console.log('Item tooltip cost model: '+checks+' checks passed (five qualities, levels +0…+5, reference costs, extraction, metadata, reuse, compact graphics, no requests).');
+  assert.deepEqual(errors,[]);assert.deepEqual([...new Set(requests)].sort(),['comm','uniq','hero','lege'].map(icon=>`https://fixture-assets.margonem.pl/obrazki/itemy/upg/${icon}_enh_ball.gif`).sort());checks+=5;
+  console.log('Item tooltip cost model: '+checks+' checks passed (five qualities, levels +0…+5, reference costs, extraction, metadata, reuse, native Margolab icons, image requests only).');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

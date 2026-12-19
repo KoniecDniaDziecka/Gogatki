@@ -1,4 +1,4 @@
-// Koszty ulepszeń + Extended Item Tip 1.2.0
+// Koszty ulepszeń + Extended Item Tip 1.2.1
 // Rozszerzenia dymków: Maddonz (Barlag), margonem-sources/maddonz.original.js.
 // Wzory i rozpoznawanie dymków: Dark-Sad, Panel dodatków 6.1.5,
 // Sebastian00P/PanelDodatkow/script.js (blob e589b5b7ccb42279d2e9ff386777d6bb2631b86c).
@@ -43,7 +43,7 @@ GogatkiRuntime.register({
             .${SECTION_CLASS} .guc-row{display:flex;align-items:center;gap:3px;white-space:nowrap;color:#cac094;min-height:18px}
             .${SECTION_CLASS} .guc-label{flex:none}.${SECTION_CLASS} .guc-step .guc-label{min-width:16px;font-weight:700}
             .${SECTION_CLASS} .guc-value{white-space:nowrap}.${SECTION_CLASS} .guc-total{margin-top:3px}
-            .${SECTION_CLASS} .guc-points{display:block;flex:none;width:12px;height:12px;margin:0 1px}
+            .${SECTION_CLASS} .guc-points{display:block;flex:none;width:14px;height:14px;max-width:none;margin:0 1px;padding:0;border:0;object-fit:contain}
         `;
         (document.head || document.documentElement).appendChild(style);
 
@@ -221,6 +221,8 @@ GogatkiRuntime.register({
             return { points, spent, remaining: points.slice(model.upgrade).reduce((sum, value) => sum + value, 0), extraction: Math.floor(spent * 0.75) };
         }
         const format = value => value.toLocaleString('pl-PL', { useGrouping: true }).replace(/\s/g, ' ');
+        // Same native point graphics and rarity mapping as Margolab's item tooltip.
+        const POINT_ICONS = { common:'comm', unique:'uniq', heroic:'hero', upgraded:'uniq', legendary:'lege' };
         function makeSection(model, costs) {
             if (!(settings.costs && model.upgrade < 5) && !(settings.extractionValue && model.extractable && costs.extraction > 0)) return null;
             const section = document.createElement('div');
@@ -235,9 +237,11 @@ GogatkiRuntime.register({
                 if (hint) element.title = hint;
                 const name = document.createElement('span'); name.className = 'guc-label'; name.textContent = label;
                 const number = document.createElement('span'); number.className = 'guc-value'; number.textContent = format(value);
-                const point = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                point.setAttribute('viewBox','0 0 16 16'); point.setAttribute('class','guc-points'); point.setAttribute('aria-hidden','true');
-                point.innerHTML='<circle cx="8" cy="8" r="6" fill="#8d410b"/><circle cx="8" cy="7" r="5" fill="#ed8a1b"/><path d="M4 7c0-3 4-5 6-3L7 6Z" fill="#ffe1a0"/><path d="m5 11 5-4 2 3-4 3Z" fill="#c75c0d"/>';
+                const point = document.createElement('img');
+                const imageRoot = typeof window.CFG?.a_ipath === 'string' && window.CFG.a_ipath.trim() ? window.CFG.a_ipath : 'https://micc.garmory-cdn.cloud/';
+                point.src = imageRoot.replace(/\/?$/, '/') + `obrazki/itemy/upg/${POINT_ICONS[model.rarity]}_enh_ball.gif`;
+                point.className = 'guc-points'; point.alt = ''; point.title = 'Punkty ulepszania';
+                point.width = point.height = 14; point.draggable = false; point.setAttribute('aria-hidden','true');
                 element.append(name, point, number); section.append(element);
             }
             if (settings.costs && model.upgrade < 5) {

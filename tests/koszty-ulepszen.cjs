@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
                 <div id="requirements" class="item-tip-section"><div class="tip-item-stat-lvl level-required"><span>Wymagany poziom: 100</span></div></div>
             </div></div></body></html>`;
         await page.route('https://fixture.margonem.pl/**', route => route.fulfill({ body: fixture, contentType: 'text/html' }));
+        await page.route('https://micc.garmory-cdn.cloud/obrazki/itemy/upg/*_enh_ball.gif', route => route.fulfill({ contentType:'image/gif', body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64') }));
         await page.goto('https://fixture.margonem.pl');
         const sources = Object.fromEntries(['catalogue.json', 'dock.js', 'modules/koszty-ulepszen.js'].map(file => [file, fs.readFileSync(path.join(__dirname, '../gogatki', file), 'utf8')]));
         await page.evaluate(sources => {
@@ -90,7 +91,7 @@ const assert = require('node:assert/strict');
         await combined.locator('.gogatki-upgrade-costs').waitFor();
         assert.match(await combined.locator('.item-name').textContent(), /Sword \[12\]/);
         assert.match(await combined.locator('.looter').textContent(), /DATA.*Boss.*<img src=x>.*3-osobowej/);
-        assert.equal(await combined.locator('img').count(), 0);
+        assert.equal(await combined.locator('img:not(.guc-points)').count(), 0);
         assert.match(await combined.textContent(), /20% \(200\)/);
         assert.match(await combined.textContent(), /350 \(35%\)/);
         assert.equal(await page.evaluate(() => parserContext === MargoTipsParser && parserToken === 'token'), true);
@@ -178,7 +179,7 @@ const assert = require('node:assert/strict');
         assert.equal(await page.locator('#dynamic .gogatki-upgrade-costs').count(), 1);
         // Capture a reviewable tooltip without the main menu over it.
         await main.locator('.launcher').evaluate(element => element.click());
-        await page.screenshot({ path: '/workspace/upgrade-tip-fix/koszty-ulepszen.png' });
+        await page.screenshot({ path: '/workspace/tooltip-icons/koszty-ulepszen.png' });
         await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
         assert.equal(await page.locator('.gogatki-upgrade-costs').count(), 0);
         assert.equal(await page.locator('#gogatki-upgrade-costs-style').count(), 0);
