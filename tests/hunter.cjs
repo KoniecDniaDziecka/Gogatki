@@ -33,7 +33,7 @@ async function fixture(browser,options={}){
   window.installDock=()=>new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:d=>window.__gogatkiTileDock=d.create()},window,GM_getValue,GM_setValue);
   install();
  },{source,dock,options});
- const host=page.locator('#gogatki-hunter'),gear=host.getByRole('button',{name:'Opcje Łowcy'}),action=host.locator('.hunter-action');
+ const host=page.locator('#gogatki-hunter'),gear=host.getByRole('button',{name:'Opcje Hunter+'}),action=host.locator('.hunter-action');
  const open=async()=>{if(await host.locator('.panel').evaluate(e=>e.classList.contains('collapsed')))await gear.click()};
  const ready=async()=>{await action.waitFor({state:'attached'});await open()};
  return{page,host,gear,action,open,ready,errors,requests,async done(){await page.evaluate(()=>window.__gogatkiHunter?.destroy());assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await page.close()}};
@@ -78,7 +78,7 @@ async function fixture(browser,options={}){
   await gear.dispatchEvent('contextmenu');await page.evaluate(()=>installDock());
   await page.waitForFunction(()=>__gogatkiTileDock?.isDocked(document.getElementById('gogatki-hunter')));
   await page.evaluate(()=>stats.attacks=0);await page.waitForFunction(()=>stats.attacks>0);
-  const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Łowca/});assert.equal(await tile.count(),1);
+  const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Hunter\+/});assert.equal(await tile.count(),1);
   await tile.click();assert.equal(await action.isVisible(),true);await tile.click();assert.equal(await action.isVisible(),false);
   await page.evaluate(()=>install());assert.equal(await host.count(),1,'One instance only');
   await page.evaluate(()=>{window.__gogatkiTileDock.destroy();delete window.__gogatkiTileDock;window.__gogatkiHunter.destroy()});
@@ -93,6 +93,6 @@ async function fixture(browser,options={}){
   await si.page.setViewportSize({width:230,height:480});await si.page.waitForTimeout(100);
   const rect=await si.host.boundingBox();assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=231&&rect.y+rect.height<=481);
   await si.done();
-  console.log('PASS Łowca: native marks/attacks, filters, no pursuit with stale settings, shortcuts, typing guard, global storage, isolated widgets, dock, restart, SI/late NI and cleanup.');
+  console.log('PASS Hunter+: native marks/attacks, filters, no pursuit with stale settings, shortcuts, typing guard, global storage, isolated widgets, dock, restart, SI/late NI and cleanup.');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

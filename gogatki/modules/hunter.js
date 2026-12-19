@@ -1,8 +1,8 @@
-// Łowca 1.0.0 — Gogatki integration of MargoLab hunter, without pursuit.
+// Hunter+ 1.0.1 — Gogatki integration of MargoLab hunter, without pursuit.
 // Original local hunter 9673868c7a3597f6 is preserved unchanged; the adapter forces follow=false.
-GogatkiRuntime.register({id:'hunter',name:'Łowca',description:'Oznaczanie wrogów i atakowanie w zasięgu (NI).',start(){
+GogatkiRuntime.register({id:'hunter',name:'Hunter+',description:'Oznaczanie wrogów i atakowanie w zasięgu (NI).',start(){
 'use strict';
-// Łowca adapter. The Margolab hunter engine is embedded unchanged by the builder.
+// Hunter+ adapter. The Margolab hunter engine is embedded unchanged by the builder.
 const w = unsafeWindow, doc = w.document, INSTANCE = '__gogatkiHunter';
 if (w.top !== w.self || w[INSTANCE]) return;
 const KEY = 'hunter:global:v1', ENGINE_KEY = 'hunter:engine:v1';
@@ -127,7 +127,7 @@ root.innerHTML=`<style>
  .checkbox-custom{display:flex;align-items:center;gap:7px;margin:8px 0}.c-checkbox__label{flex:1;cursor:pointer}.checkbox-custom input{appearance:none;display:grid;place-content:center;flex:none;width:14px;height:14px;margin:0;padding:0;background:#252b31;border:1px solid #668298;border-radius:3px}
  .checkbox-custom input:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}.fb-field{color:#12c9bd;font-weight:bold}.button{display:inline-flex;align-items:center;justify-content:center;padding:5px;background:#38566c;border:1px solid #6d879a;border-radius:3px;color:#c7d0d9;cursor:pointer}.button:hover{background:#43647b}.option-description{min-width:0;font-size:11px}.option-container{margin:6px 0}.button-content{font-size:11px;overflow-wrap:anywhere}
  .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
- </style><section class="panel"><header><strong>Łowca</strong><button class="gear" type="button" title="LPM: rozwiń lub zwiń · PPM: zwiń" aria-label="Opcje Łowcy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg></button></header>
+ </style><section class="panel"><header><strong>Hunter+</strong><button class="gear" type="button" title="LPM: rozwiń lub zwiń · PPM: zwiń" aria-label="Opcje Hunter+"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg></button></header>
  <main><p class="notice" role="status">Uruchamianie…</p><div class="native-settings"></div></main></section>`;
 const panel=root.querySelector('.panel'),gear=root.querySelector('.gear'),notice=root.querySelector('.notice');
 function render(){
@@ -147,7 +147,7 @@ header.addEventListener('pointermove',event=>{if(!drag)return;state.right=drag.r
 function endDrag(){if(drag){drag=null;save()}}
 for(const name of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(name,endDrag);
 function status(){
- notice.textContent=!w.Engine?'Łowca działa na NI.':!entry?'Oczekiwanie na gotowość gry…':'';
+ notice.textContent=!w.Engine?'Hunter+ działa na NI.':!entry?'Oczekiwanie na gotowość gry…':'';
  notice.hidden=!notice.textContent;
 }
 function open(){state.collapsed=false;render();save()}
@@ -164,7 +164,7 @@ function initialize(){
  nativePanel=doc.getElementById('ml-hunter-settings');
  const content=nativePanel?.querySelector('.lf-content');
  const controls=[...content?.querySelectorAll('input[type=checkbox]')||[]];
- if(controls.length!==5)throw Error('Nie udało się odczytać ustawień Łowcy.');
+ if(controls.length!==5)throw Error('Nie udało się odczytać ustawień Hunter+.');
  // The engine also receives follow=false from scoped storage before it starts.
  const follow=controls[4];if(follow.checked){follow.checked=false;follow.dispatchEvent(new w.Event('change',{bubbles:true}))}
  follow.disabled=true;follow.closest('.checkbox-custom').remove();
@@ -201,7 +201,7 @@ w[INSTANCE]={destroy};doc.body.append(host);render();save();
 try{
  initialize();status();
  timer=w.setInterval(()=>{try{initialize();status()}catch(error){notice.hidden=false;notice.textContent=error.message}},1000);
-}catch(error){notice.hidden=false;notice.textContent=error.message;console.warn('[Łowca]',error)}
+}catch(error){notice.hidden=false;notice.textContent=error.message;console.warn('[Hunter+]',error)}
 w.addEventListener('resize',render);w.addEventListener('pagehide',destroy);
 
 function launchReference(window,unsafeWindow,document,GM_getValue,GM_setValue,localStorage,MutationObserver,setTimeout,setInterval,requestAnimationFrame,API,Engine,getEngine){

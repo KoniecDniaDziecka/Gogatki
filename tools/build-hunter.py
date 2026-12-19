@@ -8,9 +8,9 @@ assert bundles['hunter']['version']=='9673868c7a3597f6'
 source=bundles['hunter']['code']
 assert hashlib.sha256(source.encode()).hexdigest()=='b28b9d2418cb6921257b190dbc0f1e00400f343bb066d6dc594761b9e0ff906e'
 adapter=(root/'sources/hunter/runtime.js').read_text()
-header="""// Łowca 1.0.0 — Gogatki integration of MargoLab hunter, without pursuit.
+header="""// Hunter+ 1.0.1 — Gogatki integration of MargoLab hunter, without pursuit.
 // Original local hunter 9673868c7a3597f6 is preserved unchanged; the adapter forces follow=false.
-GogatkiRuntime.register({id:'hunter',name:'Łowca',description:'Oznaczanie wrogów i atakowanie w zasięgu (NI).',start(){
+GogatkiRuntime.register({id:'hunter',name:'Hunter+',description:'Oznaczanie wrogów i atakowanie w zasięgu (NI).',start(){
 'use strict';
 """
 reference="""

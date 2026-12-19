@@ -9,9 +9,9 @@
     },
     {
       "id": "hunter",
-      "name": "Łowca",
+      "name": "Hunter+",
       "description": "Oznaczanie wrogów i atakowanie w zasięgu (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/hunter.js?v=1.0.0"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/hunter.js?v=1.0.1"
     },
     {
       "id": "dymek-plus",
