@@ -12,15 +12,17 @@ assert.deepEqual(bundle,JSON.parse(original.slice(begin,original.indexOf('\n',be
 const marker='\nstartMargoLabDepo(';
 assert.deepEqual(JSON.parse(source.slice(source.lastIndexOf(marker)+marker.length,source.lastIndexOf(');\n    }'))),bundle);
 const catalogue=JSON.parse(fs.readFileSync(path.join(root,'gogatki/catalogue.json'),'utf8'));
-assert(catalogue.modules.find(m=>m.id==='depo-plus').url.endsWith('?v=2.1.0'));
+assert(catalogue.modules.find(m=>m.id==='depo-plus').url.endsWith('?v=2.1.1'));
 const dockSource=fs.readFileSync(path.join(root,'gogatki/dock.js'),'utf8');
 const fakeBundle={context:'page',version:'fixture',code:`
  if(__mlApiGet!==undefined)throw Error('Unexpected account bridge');
  window.fixtureRuns=(window.fixtureRuns||0)+1;window.fixtureEnabled=false;
+ let frame=null,visible=false;
  const entry={id:'deposit-plus',toggle:{get:()=>fixtureEnabled,set:v=>{fixtureEnabled=v;}},onClick(){
-  const frame=document.createElement('div');frame.id='ml-deposit-plus-panel';frame.className='ml-window';
+  if(!frame){frame=document.createElement('div');frame.id='ml-deposit-plus-panel';frame.className='ml-window';window.fixtureNativeFrame=frame;
   frame.innerHTML='<div class="lf-content"><div class="checkbox-custom"><input type="checkbox" id="fixture-enable"><label class="c-checkbox__label" for="fixture-enable">Włączony</label></div></div>';
-  const check=frame.querySelector('input');check.checked=fixtureEnabled;check.addEventListener('change',()=>{fixtureEnabled=check.checked;});document.body.append(frame);
+  const check=frame.querySelector('input');check.checked=fixtureEnabled;check.addEventListener('change',()=>{fixtureEnabled=check.checked;});}
+  visible=!visible;frame.style.display=visible?'block':'none';if(visible)document.body.append(frame);
  }};
  window.__mlAddonList.entries['deposit-plus']=entry;
  const set=Engine.widgetManager.getDefaultWidgetSet();set['ml-addons-list']={txt:'MargoLab'};set['ml-deposit-plus']={txt:'Depozyt+'};
@@ -32,6 +34,7 @@ const fakeBundle={context:'page',version:'fixture',code:`
  try{
   async function fixture(options={}){
    const page=await browser.newPage({viewport:{width:1000,height:700}}),errors=[];
+   page.setDefaultTimeout(6000);
    page.on('pageerror',e=>errors.push(e.message));
    await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<body><div class="main-buttons-container"></div></body>'}));
    await page.goto('https://fixture.margonem.pl/');
@@ -44,6 +47,7 @@ const fakeBundle={context:'page',version:'fixture',code:`
     window.readyEngine=()=>{window.Engine={interface:{showPopupMenu(){fixture.menuCalls++;return 42;}},apiData:{},hero:{d:{id:123}},items:{},widgetManager:manager};};
     if(options.ready!==false)readyEngine();
     if(options.external)window.__mlAddonList={entries:{'deposit-plus':{external:true}},owner:true};
+    if(options.capture)window.__mlAddonList={entries:new Proxy(Object.create(null),{set(target,key,value){if(key==='deposit-plus')fixture.originalOpen=value.onClick;return Reflect.set(target,key,value);}}),owner:true};
     if(options.dock)new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dockSource)({register:v=>{window.__gogatkiTileDock=v.create();}},window,GM_getValue,GM_setValue);
     window.launch=()=>options.native?new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',source)({register:m=>m.start()},window,GM_getValue,GM_setValue):new Function('unsafeWindow','GM_getValue','GM_setValue','bundle',adapter+'\nreturn startMargoLabDepo(bundle);')(window,GM_getValue,GM_setValue,fakeBundle);
     launch();
@@ -77,6 +81,12 @@ const fakeBundle={context:'page',version:'fixture',code:`
    assert.equal(await p.evaluate(()=>Engine.widgetManager.getDefaultWidgetSet().normal.txt),'Gra');
    await p.evaluate(()=>{const node=document.createElement('div');node.className='ml-window';node.innerHTML='<div class="header-label"><div class="text">MargoLab</div></div>';node.id='fixture-restored-manager';document.body.append(node);});
    await p.waitForFunction(()=>!document.getElementById('fixture-restored-manager'));
+   await f.host.getByRole('button',{name:'Depo+ — rozwiń lub zwiń',exact:true}).click({button:'right'});
+   await p.evaluate(()=>{fixtureNativeFrame.style.display='block';});
+   await p.waitForFunction(()=>!document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.panel').classList.contains('collapsed'));
+   await f.host.getByRole('button',{name:'Depo+ — rozwiń lub zwiń',exact:true}).click({button:'right'});
+   await p.evaluate(()=>{fixtureNativeFrame.style.display='none';});
+   assert.equal(await f.host.locator('.panel').evaluate(n=>n.classList.contains('collapsed')),true,'A native close callback never opens the settings');
    await f.done();
    const restored=await fixture({saved});await restored.open();assert.equal(await restored.host.getByLabel('Włączony',{exact:true}).isChecked(),false);await restored.done();
   }
@@ -97,21 +107,29 @@ const fakeBundle={context:'page',version:'fixture',code:`
    await tile.waitFor();await tile.click();assert.equal(await f.host.getByLabel('Włączony',{exact:true}).isVisible(),true);await f.done();
   }
   {
-   const f=await fixture({native:true}),p=f.page;
+   const f=await fixture({native:true,capture:true}),p=f.page;
    assert.equal(await p.evaluate(()=>__gogatkiDepoPlus.state),'loaded','Real native module connects to standalone panel');
    assert.equal(await p.locator('#ml-deposit-plus-panel').count(),0);
    await f.open();
    const enabled=f.host.getByLabel('Włączony',{exact:true}),automatic=f.host.getByLabel(/Łącz automatycznie po wrzuceniu/);
    assert.equal(await enabled.isChecked(),true);
+   assert.equal(await p.evaluate(()=>__mlAddonList.entries['deposit-plus'].toggle.get()),true,'Closing the old native frame keeps depot features enabled');
    await automatic.check();assert.equal(await automatic.isChecked(),true);
    await f.host.locator('.ni-input input').fill('175');
    await f.host.locator('.ni-input input').dispatchEvent('change');
    await enabled.uncheck();assert.equal(await p.evaluate(()=>__mlAddonList.entries['deposit-plus'].toggle.get()),false);
    assert.equal(await p.evaluate(()=>store['depo-plus:standalone:v1'].enabled),false);
    const persisted=await p.evaluate(()=>({saved:structuredClone(store),storage:Object.fromEntries(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]))}));
+   for(const method of ['public','cached','cached','cached','cached']){
+    await f.host.getByRole('button',{name:'Depo+ — rozwiń lub zwiń',exact:true}).click({button:'right'});
+    await p.evaluate(method=>{const entry=__mlAddonList.entries['deposit-plus'];if(method==='public')entry.onClick();else fixture.originalOpen.call(entry);},method);
+    await p.waitForFunction(()=>!document.getElementById('gogatki-depo-plus').shadowRoot.querySelector('.panel').classList.contains('collapsed')&&!document.getElementById('ml-deposit-plus-panel'));
+    assert.equal(await enabled.isVisible(),true,method+' opening routes to complete Gogatki settings');
+    assert.equal(await f.host.locator('input').count(),3,'Settings remain intact after repeated native open/close callbacks');
+   }
    assert.equal(await p.evaluate(()=>Engine.interface.showPopupMenu([],{})),42,'Game menu remains callable');
    await p.waitForTimeout(1100);assert.deepEqual(await p.evaluate(()=>fixture.widgets),[],'Native framework does not add a MargoLab widget');
-   await f.host.screenshot({path:'/workspace/scratch/depo210-standalone.png'});
+   await f.host.screenshot({path:'/workspace/scratch/depo211-reopen.png'});
    await f.done();
    const restored=await fixture({native:true,...persisted});
    assert.equal(await restored.host.getByLabel('Włączony',{exact:true}).isChecked(),false);

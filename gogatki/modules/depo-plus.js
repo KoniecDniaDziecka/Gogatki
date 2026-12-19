@@ -1,4 +1,4 @@
-// Depo+ 2.1.0 — MargoLab deposit-plus, local bundle 29f62a53f3fe1498.
+// Depo+ 2.1.1 — MargoLab deposit-plus, local bundle 29f62a53f3fe1498.
 // Original local package: margolab-lokalne.user.js (MargoLab 0.7.8.2).
 GogatkiRuntime.register({
     id:'depo-plus',name:'Depo+',
@@ -7,7 +7,7 @@ GogatkiRuntime.register({
 // The native module may register both its own widget and the shared MargoLab
 // launcher. Gogatki supplies those controls, so keep their definitions local.
 // This adapter uses the widget manager's public registration methods only.
-function installDepoWidgetHost(page,registry) {
+function installDepoWidgetHost(page,registry,onDepotWindow) {
     const manager=page.Engine.widgetManager, nativeGet=manager.getDefaultWidgetSet, nativeCreate=manager.createOneWidget;
     const local=new Map(),proxies=new WeakMap();
     const owns=()=>page.__mlAddonList===registry && Object.keys(registry.entries).every(id=>id==='deposit-plus');
@@ -40,9 +40,13 @@ function installDepoWidgetHost(page,registry) {
     // Remove only a restored shared manager window belonging to this isolated
     // registry. Other addons and separately installed MargoLab instances remain owned by their scripts.
     function clean(root){
-        if(!owns()||!(root instanceof page.Element))return;
-        const nodes=[...(root.matches('.ml-window')?[root]:[]),...root.querySelectorAll('.ml-window')];
-        for(const node of nodes)if(/^MargoLab(?:\s|$)/i.test(node.querySelector('.header-label .text')?.textContent?.trim()||''))node.remove();
+        if(!(root instanceof page.Element))return;
+        const selector='.ml-window,#ml-deposit-plus-panel';
+        const nodes=[...(root.matches(selector)?[root]:[]),...root.querySelectorAll(selector)];
+        for(const node of nodes){
+            if(node.id==='ml-deposit-plus-panel'&&node.isConnected){onDepotWindow?.(node,node.style.display!=='none');continue;}
+            if(owns()&&/^MargoLab(?:\s|$)/i.test(node.querySelector('.header-label .text')?.textContent?.trim()||''))node.remove();
+        }
     }
     const observer=new page.MutationObserver(records=>{for(const r of records)for(const node of r.addedNodes)clean(node);});
     observer.observe(page.document.body,{childList:true,subtree:true});
@@ -84,6 +88,30 @@ function createDepoPlusPanel(page) {
         host.style.setProperty('--tile',tile+'px');root.querySelector('.panel').classList.toggle('collapsed',state.collapsed);
         root.querySelector('.gear').setAttribute('aria-expanded',String(!state.collapsed));place();
     }
+    function open(){state.collapsed=false;layout();save();}
+    let entry=null,originalClick=null;
+    const observedFrames=new Map();
+    function receiveNativeWindow(native,requested=true){
+        const content=native?.querySelector('.lf-content');
+        if(content?.querySelector('input,select,textarea,button')){
+            root.querySelector('.native-settings').replaceChildren(content);
+            content.addEventListener('change',()=>{state.enabled=!!entry.toggle.get();save();});
+            message('');
+        }
+        // The native callback has its own visibility flag. Close it through
+        // that same callback so every later native opening starts from closed.
+        if(native.style.display!=='none')originalClick.call(entry);
+        if(!observedFrames.has(native)){
+            let display=native.style.display;
+            const observer=new page.MutationObserver(()=>{
+                const next=native.style.display;
+                if(next!==display){display=next;if(next!=='none'){originalClick.call(entry);native.remove();open();}}
+            });
+            observer.observe(native,{attributes:true,attributeFilter:['style']});observedFrames.set(native,observer);
+        }
+        native.remove();
+        if(requested)open();else layout();
+    }
     const gear=root.querySelector('.gear');
     gear.addEventListener('click',()=>{state.collapsed=!state.collapsed;layout();save();});
     gear.addEventListener('contextmenu',event=>{event.preventDefault();state.collapsed=true;layout();save();});
@@ -92,19 +120,20 @@ function createDepoPlusPanel(page) {
     header.addEventListener('pointermove',event=>{if(!drag)return;state.right=drag.right+drag.x-event.clientX;state.top=drag.top+event.clientY-drag.y;place();});
     for(const name of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(name,()=>{if(drag){drag=null;save();}});
     page.addEventListener('resize',layout);layout();
-    return {host,message,connect(entry){
-        if(typeof entry?.onClick!=='function'||typeof entry?.toggle?.set!=='function')throw Error('Moduł nie udostępnił ustawień Depo+.');
+    return {host,message,receiveNativeWindow,connect(nativeEntry){
+        if(typeof nativeEntry?.onClick!=='function'||typeof nativeEntry?.toggle?.set!=='function')throw Error('Moduł nie udostępnił ustawień Depo+.');
+        entry=nativeEntry;originalClick=entry.onClick;
         entry.toggle.set(state.enabled);
-        entry.onClick();
+        originalClick.call(entry);
         const native=doc.getElementById('ml-deposit-plus-panel');
         try{
-            const content=native?.querySelector('.lf-content');
-            if(!content)throw Error('Nie udało się odczytać ustawień Depo+.');
-            root.querySelector('.native-settings').replaceChildren(content);
-            content.addEventListener('change',()=>{state.enabled=!!entry.toggle.get();save();});
-            message('');layout();
+            if(!native?.querySelector('.lf-content input,.lf-content select,.lf-content textarea,.lf-content button'))throw Error('Nie udało się odczytać ustawień Depo+.');
+            receiveNativeWindow(native,false);
+            // Public menu entries must open the Gogatki panel. Older callbacks
+            // may still hold the original function; the frame observer forwards those too.
+            entry.onClick=open;
         }finally{native?.remove();}
-    },destroy(){page.removeEventListener('resize',layout);host.remove();}};
+    },destroy(){for(const observer of observedFrames.values())observer.disconnect();observedFrames.clear();if(entry?.onClick===open)entry.onClick=originalClick;page.removeEventListener('resize',layout);host.remove();}};
 }
 
 // Run the unchanged local MargoLab depot engine with a Gogatki-owned interface.
@@ -114,7 +143,7 @@ function startMargoLabDepo(bundle) {
     if(page.top!==page.self)return;
     if(page[INSTANCE])return page[INSTANCE];
     if(bundle.context!=='page')throw Error('Depo+: nieobsługiwany kontekst modułu.');
-    const instance={source:'margolab-deposit-plus',version:'2.1.0',bundleVersion:bundle.version,state:'waiting'};
+    const instance={source:'margolab-deposit-plus',version:'2.1.1',bundleVersion:bundle.version,state:'waiting'};
     page[INSTANCE]=instance;
     let timer=null,panel=null,restoreWidgets=null,entry=null,disposed=false;
     function stopWaiting(){if(timer!==null)page.clearInterval(timer);timer=null;}
@@ -139,7 +168,7 @@ function startMargoLabDepo(bundle) {
         }
         // Supply an isolated registry before the native framework initializes.
         const registry=page.__mlAddonList||(page.__mlAddonList={entries:Object.create(null),owner:true});
-        restoreWidgets=installDepoWidgetHost(page,registry);
+        restoreWidgets=installDepoWidgetHost(page,registry,panel.receiveNativeWindow);
         const script=doc.createElement('script');
         script.textContent='(function(__mlApiGet){\n'+bundle.code+'\n})(undefined);';
         try{

@@ -1,7 +1,7 @@
 // The native module may register both its own widget and the shared MargoLab
 // launcher. Gogatki supplies those controls, so keep their definitions local.
 // This adapter uses the widget manager's public registration methods only.
-function installDepoWidgetHost(page,registry) {
+function installDepoWidgetHost(page,registry,onDepotWindow) {
     const manager=page.Engine.widgetManager, nativeGet=manager.getDefaultWidgetSet, nativeCreate=manager.createOneWidget;
     const local=new Map(),proxies=new WeakMap();
     const owns=()=>page.__mlAddonList===registry && Object.keys(registry.entries).every(id=>id==='deposit-plus');
@@ -34,9 +34,13 @@ function installDepoWidgetHost(page,registry) {
     // Remove only a restored shared manager window belonging to this isolated
     // registry. Other addons and separately installed MargoLab instances remain owned by their scripts.
     function clean(root){
-        if(!owns()||!(root instanceof page.Element))return;
-        const nodes=[...(root.matches('.ml-window')?[root]:[]),...root.querySelectorAll('.ml-window')];
-        for(const node of nodes)if(/^MargoLab(?:\s|$)/i.test(node.querySelector('.header-label .text')?.textContent?.trim()||''))node.remove();
+        if(!(root instanceof page.Element))return;
+        const selector='.ml-window,#ml-deposit-plus-panel';
+        const nodes=[...(root.matches(selector)?[root]:[]),...root.querySelectorAll(selector)];
+        for(const node of nodes){
+            if(node.id==='ml-deposit-plus-panel'&&node.isConnected){onDepotWindow?.(node,node.style.display!=='none');continue;}
+            if(owns()&&/^MargoLab(?:\s|$)/i.test(node.querySelector('.header-label .text')?.textContent?.trim()||''))node.remove();
+        }
     }
     const observer=new page.MutationObserver(records=>{for(const r of records)for(const node of r.addedNodes)clean(node);});
     observer.observe(page.document.body,{childList:true,subtree:true});

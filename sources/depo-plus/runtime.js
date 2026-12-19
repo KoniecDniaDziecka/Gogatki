@@ -5,7 +5,7 @@ function startMargoLabDepo(bundle) {
     if(page.top!==page.self)return;
     if(page[INSTANCE])return page[INSTANCE];
     if(bundle.context!=='page')throw Error('Depo+: nieobsługiwany kontekst modułu.');
-    const instance={source:'margolab-deposit-plus',version:'2.1.0',bundleVersion:bundle.version,state:'waiting'};
+    const instance={source:'margolab-deposit-plus',version:'2.1.1',bundleVersion:bundle.version,state:'waiting'};
     page[INSTANCE]=instance;
     let timer=null,panel=null,restoreWidgets=null,entry=null,disposed=false;
     function stopWaiting(){if(timer!==null)page.clearInterval(timer);timer=null;}
@@ -30,7 +30,7 @@ function startMargoLabDepo(bundle) {
         }
         // Supply an isolated registry before the native framework initializes.
         const registry=page.__mlAddonList||(page.__mlAddonList={entries:Object.create(null),owner:true});
-        restoreWidgets=installDepoWidgetHost(page,registry);
+        restoreWidgets=installDepoWidgetHost(page,registry,panel.receiveNativeWindow);
         const script=doc.createElement('script');
         script.textContent='(function(__mlApiGet){\n'+bundle.code+'\n})(undefined);';
         try{

@@ -33,6 +33,30 @@ function createDepoPlusPanel(page) {
         host.style.setProperty('--tile',tile+'px');root.querySelector('.panel').classList.toggle('collapsed',state.collapsed);
         root.querySelector('.gear').setAttribute('aria-expanded',String(!state.collapsed));place();
     }
+    function open(){state.collapsed=false;layout();save();}
+    let entry=null,originalClick=null;
+    const observedFrames=new Map();
+    function receiveNativeWindow(native,requested=true){
+        const content=native?.querySelector('.lf-content');
+        if(content?.querySelector('input,select,textarea,button')){
+            root.querySelector('.native-settings').replaceChildren(content);
+            content.addEventListener('change',()=>{state.enabled=!!entry.toggle.get();save();});
+            message('');
+        }
+        // The native callback has its own visibility flag. Close it through
+        // that same callback so every later native opening starts from closed.
+        if(native.style.display!=='none')originalClick.call(entry);
+        if(!observedFrames.has(native)){
+            let display=native.style.display;
+            const observer=new page.MutationObserver(()=>{
+                const next=native.style.display;
+                if(next!==display){display=next;if(next!=='none'){originalClick.call(entry);native.remove();open();}}
+            });
+            observer.observe(native,{attributes:true,attributeFilter:['style']});observedFrames.set(native,observer);
+        }
+        native.remove();
+        if(requested)open();else layout();
+    }
     const gear=root.querySelector('.gear');
     gear.addEventListener('click',()=>{state.collapsed=!state.collapsed;layout();save();});
     gear.addEventListener('contextmenu',event=>{event.preventDefault();state.collapsed=true;layout();save();});
@@ -41,17 +65,18 @@ function createDepoPlusPanel(page) {
     header.addEventListener('pointermove',event=>{if(!drag)return;state.right=drag.right+drag.x-event.clientX;state.top=drag.top+event.clientY-drag.y;place();});
     for(const name of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(name,()=>{if(drag){drag=null;save();}});
     page.addEventListener('resize',layout);layout();
-    return {host,message,connect(entry){
-        if(typeof entry?.onClick!=='function'||typeof entry?.toggle?.set!=='function')throw Error('Moduł nie udostępnił ustawień Depo+.');
+    return {host,message,receiveNativeWindow,connect(nativeEntry){
+        if(typeof nativeEntry?.onClick!=='function'||typeof nativeEntry?.toggle?.set!=='function')throw Error('Moduł nie udostępnił ustawień Depo+.');
+        entry=nativeEntry;originalClick=entry.onClick;
         entry.toggle.set(state.enabled);
-        entry.onClick();
+        originalClick.call(entry);
         const native=doc.getElementById('ml-deposit-plus-panel');
         try{
-            const content=native?.querySelector('.lf-content');
-            if(!content)throw Error('Nie udało się odczytać ustawień Depo+.');
-            root.querySelector('.native-settings').replaceChildren(content);
-            content.addEventListener('change',()=>{state.enabled=!!entry.toggle.get();save();});
-            message('');layout();
+            if(!native?.querySelector('.lf-content input,.lf-content select,.lf-content textarea,.lf-content button'))throw Error('Nie udało się odczytać ustawień Depo+.');
+            receiveNativeWindow(native,false);
+            // Public menu entries must open the Gogatki panel. Older callbacks
+            // may still hold the original function; the frame observer forwards those too.
+            entry.onClick=open;
         }finally{native?.remove();}
-    },destroy(){page.removeEventListener('resize',layout);host.remove();}};
+    },destroy(){for(const observer of observedFrames.values())observer.disconnect();observedFrames.clear();if(entry?.onClick===open)entry.onClick=originalClick;page.removeEventListener('resize',layout);host.remove();}};
 }
