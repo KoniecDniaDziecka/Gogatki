@@ -51,14 +51,14 @@ const assert = require('node:assert/strict');
         await checkbox.check();
         const section = page.locator('#legend .gogatki-upgrade-costs');
         await section.waitFor();
-        assert.deepEqual(await section.locator('.guc-value').allTextContents(), ['280 000', '308 000', '364 000', '448 000', '560 000', '1 960 000', '13 800 000', '60']);
+        assert.deepEqual(await section.locator('.guc-value').allTextContents(), ['280 000', '588 000', '952 000', '1 400 000', '1 960 000']);
         assert.equal(await section.evaluate(element => element.nextElementSibling.id), 'requirements');
         assert.equal(await section.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
         assert.equal(await section.evaluate(element => getComputedStyle(element).borderTopWidth), '0px');
-        assert.equal(await section.locator('.guc-row').first().evaluate(element => getComputedStyle(element).fontSize), '12px');
-        assert.equal(await section.locator('.guc-heading').evaluate(element => getComputedStyle(element).color), 'rgb(255, 140, 0)');
-        assert.deepEqual(await section.locator('.guc-value').evaluateAll(elements => elements.map(element => getComputedStyle(element).color)), Array(8).fill('rgb(255, 140, 0)'));
-        assert.equal(await section.locator('.guc-row > span').first().evaluate(element => getComputedStyle(element).color), 'rgb(199, 208, 217)');
+        assert.equal(await section.locator('.guc-row').first().evaluate(element => getComputedStyle(element).fontSize), '11px');
+        assert.equal(await section.locator('.guc-heading').evaluate(element => getComputedStyle(element).color), 'rgb(202, 192, 148)');
+        assert.deepEqual(await section.locator('.guc-value').evaluateAll(elements => elements.map(element => getComputedStyle(element).color)), Array(5).fill('rgb(202, 192, 148)'));
+        assert.equal(await section.locator('.guc-row > span').first().evaluate(element => getComputedStyle(element).color), 'rgb(202, 192, 148)');
         assert.equal(await section.locator('.guc-heading').evaluate(element => getComputedStyle(element).textShadow), 'none');
         assert.equal(await page.evaluate(() => store['gogatek:modules:v1']['koszty-ulepszen']), true);
 
@@ -69,7 +69,7 @@ const assert = require('node:assert/strict');
         await tile.click();
         const options = page.locator('#gogatki-item-tips');
         await options.locator('.options').waitFor();
-        assert.equal(await options.locator('input[type=checkbox]').count(), 7);
+        assert.equal(await options.locator('input[type=checkbox]').count(), 8);
         const setOption = async (name, enabled) => {
             await options.locator(`input[data-key="${name}"]`).setChecked(enabled);
         };
@@ -107,17 +107,19 @@ const assert = require('node:assert/strict');
         assert.match(await page.evaluate(() => MargoTipsParser.getTip(tipItem)), /icon-1.*icon-permbound/);
         await setOption('itemIcons',false);
         for (const name of ['legendaryInfo','essenceValue','percentToHeal','healToPercent']) await setOption(name,false);
-        assert.equal(await page.evaluate(() => MargoTipsParser.getTip(tipItem)),rawTip);
+        assert.equal(await page.evaluate(() => MargoTipsParser.getTip(tipItem).replace(/<span class="guc-item-data"[^>]*><\/span>/g,'')),rawTip);
         for (const name of ['legendaryInfo','essenceValue','percentToHeal','healToPercent']) await setOption(name,true);
         // Health calculations use current hero data, including changes after startup.
         assert.match(await page.evaluate(() => {Engine.hero.d.maxhp=2000;return MargoTipsParser.getTip(tipItem);}), /20% \(400\)/);
         // Each new parse starts from the native result, so values do not accumulate.
         assert.equal(await page.evaluate(() => (MargoTipsParser.getTip(tipItem).match(/\[12\]/g)||[]).length),1);
         const originalBox=await options.boundingBox();
-        await options.locator('.gear').click();
-        const closedOptions=await options.boundingBox();
-        assert.deepEqual([originalBox.x+originalBox.width,originalBox.y],[closedOptions.x+closedOptions.width,closedOptions.y]);
-        await options.locator('.gear').click({button:'right'});
+        const oldPosition=await page.evaluate(()=>[store['koszty-ulepszen:global:v1'].right,store['koszty-ulepszen:global:v1'].top]);
+        await tile.click(); await page.waitForFunction(()=>document.getElementById('gogatki-item-tips').hasAttribute('data-gogatki-docked'));
+        assert.deepEqual(await page.evaluate(()=>[store['koszty-ulepszen:global:v1'].right,store['koszty-ulepszen:global:v1'].top]),oldPosition);
+        await tile.click(); const reopened=await options.boundingBox();
+        assert.deepEqual([originalBox.x+originalBox.width,originalBox.y],[reopened.x+reopened.width,reopened.y]);
+        await tile.click();
         await page.waitForFunction(() => document.getElementById('gogatki-item-tips').hasAttribute('data-gogatki-docked'));
         assert.match(await page.evaluate(() => MargoTipsParser.getTip(tipItem)), /20% \(400\)/);
         const floating = await page.evaluate(() => [store['koszty-ulepszen:global:v1'].right,store['koszty-ulepszen:global:v1'].top]);
@@ -128,13 +130,13 @@ const assert = require('node:assert/strict');
 
         // Refresh the accent when a reused item's quality label changes color.
         await page.evaluate(() => { document.querySelector('#legend .item-rarity').style.color = 'rgb(238,170,34)'; });
-        await page.waitForFunction(() => getComputedStyle(document.querySelector('#legend .guc-heading')).color === 'rgb(238, 170, 34)');
-        assert.deepEqual(await section.locator('.guc-value').evaluateAll(elements => elements.map(element => getComputedStyle(element).color)), Array(8).fill('rgb(238, 170, 34)'));
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('#legend .guc-heading')).color === 'rgb(202, 192, 148)');
+        assert.deepEqual(await section.locator('.guc-value').evaluateAll(elements => elements.map(element => getComputedStyle(element).color)), Array(5).fill('rgb(202, 192, 148)'));
 
         // Changing a text node in place must refresh an existing section, not leave stale costs.
         await page.evaluate(() => { document.querySelector('#legend .level-required span').firstChild.data = 'Wymagany poziom: 200'; });
         await page.waitForFunction(() => document.querySelector('#legend .gogatki-upgrade-costs')?.dataset.level === '200');
-        assert.deepEqual(await section.locator('.guc-value').allTextContents(), ['380 000', '418 000', '494 000', '608 000', '760 000', '2 660 000', '39 600 000', '90']);
+        assert.deepEqual(await section.locator('.guc-value').allTextContents(), ['380 000', '798 000', '1 292 000', '1 900 000', '2 660 000']);
         assert.equal(await page.locator('#legend .gogatki-upgrade-costs').count(), 1);
 
         await page.evaluate(() => {
@@ -143,7 +145,8 @@ const assert = require('node:assert/strict');
             rarity.classList.remove('legendary');
             rarity.textContent = 'unikatowy';
         });
-        await section.waitFor({ state: 'detached' });
+        await page.waitForFunction(()=>document.querySelector('#legend .gogatki-upgrade-costs')?.dataset.rarity==='unique');
+        assert.equal(await section.locator('.guc-value').first().textContent(),'3 800');
         // Attribute-only rarity changes and wrapper reuse must also work.
         await page.evaluate(() => { document.getElementById('legend').dataset.itemType = 't-leg'; });
         await section.waitFor();
@@ -175,7 +178,7 @@ const assert = require('node:assert/strict');
         assert.equal(await page.locator('#dynamic .gogatki-upgrade-costs').count(), 1);
         // Capture a reviewable tooltip without the main menu over it.
         await main.locator('.launcher').evaluate(element => element.click());
-        await page.screenshot({ path: '/tmp/koszty-ulepszen.png' });
+        await page.screenshot({ path: '/workspace/upgrade-tip-fix/koszty-ulepszen.png' });
         await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
         assert.equal(await page.locator('.gogatki-upgrade-costs').count(), 0);
         assert.equal(await page.locator('#gogatki-upgrade-costs-style').count(), 0);

@@ -40,8 +40,8 @@
     {
       "id": "koszty-ulepszen",
       "name": "Koszty ulepszeń",
-      "description": "Koszty ulepszeń i rozszerzone dymki przedmiotów (Extended Item Tip).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/koszty-ulepszen.js?v=1.1.4"
+      "description": "Koszty ulepszenia i wartość po ekstrakcji w dymku przedmiotu.",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/koszty-ulepszen.js?v=1.2.0"
     },
     {
       "id": "ulepa",

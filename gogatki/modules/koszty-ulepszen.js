@@ -1,4 +1,4 @@
-// Koszty ulepszeń + Extended Item Tip 1.1.4
+// Koszty ulepszeń + Extended Item Tip 1.2.0
 // Rozszerzenia dymków: Maddonz (Barlag), margonem-sources/maddonz.original.js.
 // Wzory i rozpoznawanie dymków: Dark-Sad, Panel dodatków 6.1.5,
 // Sebastian00P/PanelDodatkow/script.js (blob e589b5b7ccb42279d2e9ff386777d6bb2631b86c).
@@ -18,7 +18,7 @@ GogatkiRuntime.register({
         const isNI = Boolean(window.Engine);
         const KEY = 'koszty-ulepszen:global:v1';
         const defaults = { costs:true, hiddenSignature:false, legendaryInfo:true, essenceValue:true,
-            percentToHeal:true, healToPercent:true, itemIcons:false, collapsed:true, right:18, top:160 };
+            percentToHeal:true, healToPercent:true, itemIcons:false, extractionValue:true, collapsed:true, right:18, top:160 };
         let saved;
         try { saved = GM_getValue(KEY, null); } catch {}
         if (saved == null) {
@@ -37,20 +37,17 @@ GogatkiRuntime.register({
         const style = document.createElement('style');
         style.id = STYLE_ID;
         style.textContent = `
-            .item-tip-section.${SECTION_CLASS}{box-sizing:border-box;margin:5px 0;padding:0;
-                border:0;border-radius:0;background:none;color:inherit;
-                font:12px/1.4 Arial,sans-serif;text-align:left;text-shadow:none}
-            .item-tip-section.${SECTION_CLASS} *{box-sizing:border-box;font:12px/1.4 Arial,sans-serif;
-                text-shadow:none;-webkit-text-stroke:0;letter-spacing:normal}
-            .${SECTION_CLASS} .guc-heading{margin:0 0 4px;color:var(--guc-quality-color,inherit);font-weight:bold}
-            .${SECTION_CLASS} .guc-row{display:flex;justify-content:space-between;gap:12px;
-                color:#c7d0d9;font:12px/1.4 Arial,sans-serif;text-shadow:none}
-            .${SECTION_CLASS} .guc-row span{color:#c7d0d9;font:inherit;text-shadow:none}
-            .${SECTION_CLASS} .guc-row .guc-value{color:var(--guc-quality-color,inherit);white-space:nowrap}
-            .${SECTION_CLASS} .guc-total{margin-top:4px;padding-top:3px}
+            .item-tip-section.${SECTION_CLASS}{box-sizing:border-box;margin:5px 0;padding:0;border:0;border-radius:0;background:none;color:#cac094;font:11px/18px Arial,sans-serif;text-align:left;text-shadow:none}
+            .item-tip-section.${SECTION_CLASS} *{box-sizing:border-box;font:11px/18px Arial,sans-serif;text-shadow:none;-webkit-text-stroke:0;letter-spacing:normal;color:inherit}
+            .${SECTION_CLASS} .guc-heading{margin:0;color:#cac094;font-weight:400}
+            .${SECTION_CLASS} .guc-row{display:flex;align-items:center;gap:3px;white-space:nowrap;color:#cac094;min-height:18px}
+            .${SECTION_CLASS} .guc-label{flex:none}.${SECTION_CLASS} .guc-step .guc-label{min-width:16px;font-weight:700}
+            .${SECTION_CLASS} .guc-value{white-space:nowrap}.${SECTION_CLASS} .guc-total{margin-top:3px}
+            .${SECTION_CLASS} .guc-points{display:block;flex:none;width:12px;height:12px;margin:0 1px}
         `;
         (document.head || document.documentElement).appendChild(style);
 
+        style.textContent += '.guc-item-data{display:none!important}';
         const costCSS = style.textContent;
         function updateExtendedStyle() {
             style.textContent = costCSS + (settings.hiddenSignature ?
@@ -64,11 +61,28 @@ GogatkiRuntime.register({
         const escape = value => String(value ?? '').replace(/[&<>"']/g,
             char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
         function readStats(item) {
-            if (item._cachedStats) return item._cachedStats;
-            return Object.fromEntries(String(item.stat || '').split(';').filter(Boolean).map(pair => {
+            const raw = item?.d || item || {};
+            const parsed = Object.fromEntries(String(raw.stat ?? item?.stat ?? '').split(';').filter(Boolean).map(pair => {
                 const separator = pair.indexOf('=');
                 return separator < 0 ? [pair, ''] : [pair.slice(0, separator), pair.slice(separator + 1)];
             }));
+            return { ...(item?._cachedStats || {}), ...(raw._cachedStats || {}), ...parsed };
+        }
+        const hasFlag = (stats, key) => Object.hasOwn(stats, key) && ![false, undefined, null, 0, '0'].includes(stats[key]);
+        const QUALITY = { common:1, unique:10, heroic:100, upgraded:150, legendary:1000 };
+        function itemModel(item) {
+            const stats = readStats(item), level = Number(stats.lvl), cl = Number(item?.cl ?? item?.d?.cl);
+            const rarity = stats.rarity || 'common', upgrade = Number(stats.enhancement_upgrade_lvl ?? 0);
+            if (!((cl >= 1 && cl <= 14) || cl === 29) || !Number.isInteger(cl) || !Number.isSafeInteger(level) || level <= 0 || level > 10000 ||
+                !Object.hasOwn(QUALITY, rarity) || !Number.isInteger(upgrade) || upgrade < 0 || upgrade > 5 || hasFlag(stats, 'cursed')) return null;
+            return { level, rarity, upgrade, extractable: !hasFlag(stats, 'artisan_worthless') };
+        }
+        function attachModel(item, html) {
+            if (!isNI || !item || typeof item !== 'object' || typeof html !== 'string') return html;
+            // Bind the cost model to the exact parsed tooltip, including comparison tips.
+            // Only validated cost fields are stored; native HTML remains untouched.
+            html = html.replace(/<span class="guc-item-data"[^>]*><\/span>/g, '');
+            return html + '<span class="guc-item-data" hidden aria-hidden="true" data-guc="' + escape(JSON.stringify(itemModel(item))) + '"></span>';
         }
         function transformTip(item, html) {
             if (!item || typeof html !== 'string') return html;
@@ -115,7 +129,7 @@ GogatkiRuntime.register({
             function wrapped(...args) {
                 const result = Reflect.apply(original, this, args);
                 if (disposed) return result;
-                try { return transformTip(args[0], result); }
+                try { return attachModel(args[0], transformTip(args[0], result)); }
                 catch (error) { console.error('[Koszty ulepszeń]', error); return result; }
             }
             try { owner[name] = wrapped; } catch { return; }
@@ -127,7 +141,8 @@ GogatkiRuntime.register({
         host.style.cssText = 'all:initial;display:block;position:fixed;z-index:2147483000;';
         const root = host.attachShadow({mode:'open'});
         const fields = [
-            ['costs', 'Koszty ulepszeń legendy (NI)'],
+            ['costs', 'Koszty kolejnych ulepszeń (NI)'],
+            ['extractionValue', 'Punkty po ekstrakcji ulepszeń (NI)'],
             ['hiddenSignature', 'Usuń podpis z legendy'],
             ['legendaryInfo', 'Godzina i grupa zdobycia legendy'],
             ['essenceValue', 'Wartość esencji z rozbicia'],
@@ -145,7 +160,7 @@ GogatkiRuntime.register({
             input[type=checkbox]:checked:after{content:'';width:7px;height:4px;border:solid #12c9bd;border-width:0 0 2px 2px;transform:rotate(-45deg)}
             :focus-visible{outline:2px solid #12c9bd;outline-offset:1px}small{font-size:11px;line-height:1.4;color:#b1c0cb}
             .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
-        </style><section class="panel" aria-label="Koszty ulepszeń i Extended Item Tip"><header><strong>Koszty ulepszeń</strong><button type="button" class="gear" aria-label="Opcje dymków przedmiotów" title="LPM: rozwiń lub zwiń do docku · PPM: zwiń"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 2.4 4.8 5.3.8-3.9 3.8.9 5.3L9 17.2l-4.7 2.5.9-5.3-3.9-3.8 5.3-.8L9 5Z"/><circle cx="18" cy="5" r="4"/><path d="m17 4 1-1v4m-1 0h2"/></svg></button></header><main><small>Extended Item Tip + koszty ulepszeń${isNI ? '' : ' (koszty dostępne na NI)'}</small><div class="options">${fields.map(([key,label]) => `<label><input type="checkbox" data-key="${key}">${label}</label>`).join('')}</div></main></section>`;
+        </style><section class="panel" aria-label="Koszty ulepszeń i Extended Item Tip"><header><strong>Koszty ulepszeń</strong><button type="button" class="gear" aria-label="Opcje dymków przedmiotów" title="LPM: rozwiń lub zwiń do docku · PPM: zwiń"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 2.4 4.8 5.3.8-3.9 3.8.9 5.3L9 17.2l-4.7 2.5.9-5.3-3.9-3.8 5.3-.8L9 5Z"/><circle cx="18" cy="5" r="4"/><path d="m17 4 1-1v4m-1 0h2"/></svg></button></header><main><small>Koszty ulepszenia i wartość po ekstrakcji${isNI ? '' : ' (koszty dostępne na NI)'}</small><div class="options">${fields.map(([key,label]) => `<label><input type="checkbox" data-key="${key}">${label}</label>`).join('')}</div></main></section>`;
         document.body.append(host);
         function placePanel() {
             if (window.__gogatkiTileDock?.isDocked(host)) return;
@@ -163,7 +178,7 @@ GogatkiRuntime.register({
         }
         for (const input of root.querySelectorAll('input')) {
             const name = input.dataset.key; input.checked = settings[name];
-            if (name === 'costs' && !isNI) input.disabled = true;
+            if (['costs','extractionValue'].includes(name) && !isNI) input.disabled = true;
             input.addEventListener('change', () => {
                 settings[name] = input.checked; save(); updateExtendedStyle();
                 document.querySelectorAll(TIP_SELECTOR).forEach(updateTip);
@@ -195,67 +210,78 @@ GogatkiRuntime.register({
         window.addEventListener('resize', resizePanel);
         renderPanel(); updateExtendedStyle(); save();
 
-        function calcCosts(level) {
-            if (!Number.isFinite(level) || level <= 0) return null;
-            const base = (level + 180) * 1000;
-            const points = [1, 1.1, 1.3, 1.6, 2].map(multiplier => Math.round(base * multiplier));
-            return {
-                points,
-                total: points.reduce((sum, value) => sum + value, 0),
-                gold: Math.round((10 * level + 1300) * level * 60),
-                essence: Math.round((level / 10 + 10) * 3)
-            };
+        // Point factors and extraction values match the Ulepszarka item tooltip
+        // in margolab-lokalne.user.js, bundle item-enhancer a8598538f9a17b1f.
+        // The adapter uses item metadata; it never requests or performs an upgrade.
+        function calcCosts(model) {
+            const base = (model.level + 180) * QUALITY[model.rarity];
+            const cumulative = [1, 2.1, 3.4, 5, 7].map(multiplier => Math.round(base * multiplier));
+            const points = cumulative.map((value, index) => value - (cumulative[index - 1] || 0));
+            const spent = cumulative[model.upgrade - 1] || 0;
+            return { points, spent, remaining: points.slice(model.upgrade).reduce((sum, value) => sum + value, 0), extraction: Math.floor(spent * 0.75) };
         }
         const format = value => value.toLocaleString('pl-PL', { useGrouping: true }).replace(/\s/g, ' ');
-
-        function makeSection(level, costs) {
+        function makeSection(model, costs) {
+            if (!(settings.costs && model.upgrade < 5) && !(settings.extractionValue && model.extractable && costs.extraction > 0)) return null;
             const section = document.createElement('div');
             section.className = 'item-tip-section ' + SECTION_CLASS;
-            section.dataset.level = String(level);
-            const heading = document.createElement('div');
-            heading.className = 'guc-heading';
-            heading.textContent = 'Koszty ulepszeń';
-            section.appendChild(heading);
-            function row(label, value, total = false) {
-                const element = document.createElement('div');
-                element.className = 'guc-row' + (total ? ' guc-total' : '');
-                const name = document.createElement('span');
-                name.textContent = label;
-                const number = document.createElement('span');
-                number.className = 'guc-value';
-                number.textContent = format(value);
-                element.append(name, number);
-                section.appendChild(element);
+            section.dataset.level = String(model.level); section.dataset.upgrade = String(model.upgrade); section.dataset.rarity = model.rarity;
+            section.dataset.model = JSON.stringify([model, settings.costs, settings.extractionValue]);
+            const heading = document.createElement('div'); heading.className = 'guc-heading';
+            heading.textContent = 'Koszt ulepszeń:'; if (settings.costs && model.upgrade < 5) section.append(heading);
+            function row(label, value, total = false, hint = '') {
+                const element = document.createElement('div'); element.className = 'guc-row' + (total ? ' guc-total' : '');
+                if (/^\+\d/.test(label)) element.classList.add('guc-step');
+                if (hint) element.title = hint;
+                const name = document.createElement('span'); name.className = 'guc-label'; name.textContent = label;
+                const number = document.createElement('span'); number.className = 'guc-value'; number.textContent = format(value);
+                const point = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                point.setAttribute('viewBox','0 0 16 16'); point.setAttribute('class','guc-points'); point.setAttribute('aria-hidden','true');
+                point.innerHTML='<circle cx="8" cy="8" r="6" fill="#8d410b"/><circle cx="8" cy="7" r="5" fill="#ed8a1b"/><path d="M4 7c0-3 4-5 6-3L7 6Z" fill="#ffe1a0"/><path d="m5 11 5-4 2 3-4 3Z" fill="#c75c0d"/>';
+                element.append(name, point, number); section.append(element);
             }
-            costs.points.forEach((points, index) => row(`+${index + 1} — pkt. ulepszenia`, points));
-            row('Suma pkt. od +0 do +5', costs.total, true);
-            row('Złoto na +5', costs.gold);
-            row('Esencja', costs.essence);
+            if (settings.costs && model.upgrade < 5) {
+                for (let index = model.upgrade; index < 5; index++) {
+                    const cumulative = costs.points.slice(0, index + 1).reduce((sum, value) => sum + value, 0);
+                    row(`+${index + 1}`, cumulative, false, `Łączny koszt od +0 do +${index + 1}: ${format(cumulative)} pkt. Od obecnego +${model.upgrade}: ${format(cumulative - costs.spent)} pkt. (pełne stopnie).`);
+                }
+                if (model.upgrade > 0) row(`Do +5 z +${model.upgrade}:`, costs.remaining, true,
+                    'Suma dla całych pozostałych stopni. Nie odejmuje niepotwierdzonego postępu w bieżącym stopniu.');
+            }
+            if (settings.extractionValue && model.extractable && costs.extraction > 0) {
+                row('Po ekstrakcji:', costs.extraction, true, '75% punktów wydanych na osiągnięte stopnie ulepszenia.');
+            }
             return section;
         }
-
+        function fallbackModel(wrapper, content) {
+            const level = Number(content.querySelector('.tip-item-stat-lvl.level-required')?.textContent.match(/poziom:\s*(\d+)/i)?.[1]);
+            if (!Number.isSafeInteger(level) || level <= 0 || level > 10000 || content.querySelector('.tip-item-stat-cursed')) return null;
+            const rarityNode = content.querySelector('.tip-item-stat-rarity.item-rarity');
+            const types = { 't-leg':'legendary', 't-uni':'unique', 't-her':'heroic', 't-upg':'upgraded', 't-nor':'common' };
+            const rarity = types[wrapper.getAttribute('data-item-type')] || Object.keys(QUALITY).find(key => rarityNode?.classList.contains(key)) ||
+                (/legendarny/i.test(rarityNode?.textContent || '') ? 'legendary' : null);
+            if (!rarity) return null;
+            const name = content.querySelector('.item-name')?.textContent || '';
+            const upgrade = Number(/(?:^|\s)\+([0-5])(?:\b|$)/.exec(name)?.[1] || 0);
+            return { level, rarity, upgrade, extractable: !content.querySelector('.tip-item-stat-artisan_worthless') };
+        }
         function updateTip(wrapper) {
-            const content = wrapper.querySelector('.content');
-            if (!content) return;
+            const content = wrapper.querySelector('.content'); if (!content) return;
             const existing = content.querySelector(':scope > .' + SECTION_CLASS);
-            const rarity = content.querySelector('.tip-item-stat-rarity.item-rarity');
-            const legendary = wrapper.getAttribute('data-item-type') === 't-leg' ||
-                Boolean(rarity && (rarity.classList.contains('legendary') || /legendarny/i.test(rarity.textContent)));
-            const levelText = content.querySelector('.tip-item-stat-lvl.level-required')?.textContent || '';
-            const levelMatch = levelText.match(/poziom:\s*(\d+)/i);
-            const level = levelMatch ? Number(levelMatch[1]) : 0;
-            const costs = calcCosts(level);
-            if (!isNI || !settings.costs || wrapper.getAttribute('data-type') !== 't_item' || !legendary || !costs) {
-                existing?.remove();
-                return;
-            }
-            // Read the actual quality label, including the player's game theme.
-            const color = window.getComputedStyle(rarity || content).color;
-            // Native tooltips can reuse the same wrapper/content for another item.
-            const section = existing?.dataset.level === String(level) ? existing : makeSection(level, costs);
-            if (section.style.getPropertyValue('--guc-quality-color') !== color) {
-                section.style.setProperty('--guc-quality-color', color);
-            }
+            if (content.querySelector('.ml-enhance-costs')) { existing?.remove(); return; }
+            if (!isNI || wrapper.getAttribute('data-type') !== 't_item' || (!settings.costs && !settings.extractionValue)) { existing?.remove(); return; }
+            const marker = content.querySelector('.guc-item-data'); let model;
+            if (marker) {
+                try {
+                    const value = JSON.parse(marker.getAttribute('data-guc'));
+                    if (value && Number.isSafeInteger(value.level) && value.level > 0 && value.level <= 10000 && Object.hasOwn(QUALITY, value.rarity) &&
+                        Number.isInteger(value.upgrade) && value.upgrade >= 0 && value.upgrade <= 5 && typeof value.extractable === 'boolean') model = value;
+                } catch {}
+            } else model = fallbackModel(wrapper, content);
+            if (!model) { existing?.remove(); return; }
+            const signature = JSON.stringify([model, settings.costs, settings.extractionValue]);
+            const costs = calcCosts(model), section = existing?.dataset.model === signature ? existing : makeSection(model, costs);
+            if (!section) { existing?.remove(); return; }
             if (section === existing) return;
             if (existing) existing.replaceWith(section);
             else {
@@ -291,7 +317,7 @@ GogatkiRuntime.register({
             }
             window.removeEventListener('resize', resizePanel);
             host.remove();
-            document.querySelectorAll('.' + SECTION_CLASS).forEach(section => section.remove());
+            document.querySelectorAll('.' + SECTION_CLASS + ',.guc-item-data').forEach(section => section.remove());
             style.remove();
             window.removeEventListener('pagehide', destroy);
             if (window[INSTANCE]?.destroy === destroy) delete window[INSTANCE];
@@ -302,7 +328,7 @@ GogatkiRuntime.register({
         document.querySelectorAll(TIP_SELECTOR).forEach(updateTip);
         observer.observe(document.body, {
             childList: true, subtree: true, characterData: true, attributes: true,
-            attributeFilter: ['data-type', 'data-item-type', 'class', 'style']
+            attributeFilter: ['data-type', 'data-item-type', 'data-guc', 'class', 'style']
         });
         window.addEventListener('pagehide', destroy);
     }
