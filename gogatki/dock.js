@@ -57,8 +57,11 @@
             :host{all:initial;display:block;position:fixed;z-index:2147483647;width:max-content;max-width:calc(100vw - 16px);font:12px Arial,sans-serif;color:#c7d0d9}
             :host([hidden]){display:none!important}
             *{box-sizing:border-box}
-            .bar{display:flex;align-items:flex-start;gap:4px;padding:4px;background:#171b20;border:1px solid #668298;border-radius:4px;box-shadow:0 4px 16px #0006}
-            .grip{display:flex;align-items:center;justify-content:center;flex:none;width:18px;height:28px;padding:0;border:0;border-radius:3px;background:#252b31;color:#b1c0cb;cursor:move;touch-action:none}
+            /* The old 18px grip + 4px gap becomes 11px extra padding at each end.
+               Keep the shell, 28px targets and 4px spacing at their original sizes. */
+            .bar{position:relative;display:flex;align-items:flex-start;gap:4px;padding:4px 15px;background:rgba(12,16,17,.96);border:1px solid #73766f;border-radius:18px;box-shadow:inset 0 1px 0 #ffffff08,0 2px 6px #0005}
+            .grip{position:absolute;left:50%;top:-10px;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:10px;padding:0;border:1px solid #73766f;border-bottom:0;border-radius:6px 6px 0 0;background:#0c1011;color:#b9bdb8;cursor:move;touch-action:none}
+            .grip:hover{color:#eef0eb;background:#1a2020}
             .grip:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}
             .items{display:flex;align-items:flex-start;gap:4px;min-width:0;min-height:0}
             .persistent-tiles{display:flex;align-items:center;gap:4px}
@@ -66,8 +69,8 @@
             .tiles{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;min-height:0;max-width:calc(var(--tiles-max-width,calc(100vw - 54px)) - var(--gift-space,0px));max-height:var(--tiles-max-height,calc(100vh - 20px));overflow:auto}
             .gift-slot[hidden],.tiles[hidden],.persistent-tiles[hidden]{display:none!important}
             :host([data-direction="left"]) .bar{flex-direction:row-reverse}
-            :host([data-orientation="vertical"]) .bar{flex-direction:column;align-items:center}
-            :host([data-orientation="vertical"]) .grip{width:28px;height:18px}
+            :host([data-orientation="vertical"]) .bar{flex-direction:column;align-items:center;padding:15px 4px}
+            :host([data-orientation="vertical"]) .grip{left:-10px;top:50%;transform:translateY(-50%);width:10px;height:28px;border:1px solid #73766f;border-right:0;border-radius:6px 0 0 6px}
             :host([data-orientation="vertical"]) .grip svg{transform:rotate(90deg)}
             :host([data-orientation="vertical"]) .items{flex-direction:column;align-items:center}
             :host([data-orientation="vertical"]) .persistent-tiles{flex-direction:column}
@@ -75,24 +78,25 @@
             :host([data-orientation="vertical"][data-direction="up"]) .bar{flex-direction:column-reverse}
             :host([data-orientation="vertical"]) .tiles{flex-direction:column;flex-wrap:nowrap;max-width:var(--tiles-max-width,calc(100vw - 26px));max-height:calc(var(--tiles-max-height,calc(100vh - 56px)) - var(--gift-space,0px))}
             :host([data-collapsed="true"]) .items{display:none!important}
-            :host([data-collapsed="true"]) .grip{width:var(--tile,28px);height:var(--tile,28px);color:#12c9bd;cursor:pointer}
+            :host([data-collapsed="true"]) .bar{padding:4px}
+            :host([data-collapsed="true"]) .grip{position:static;transform:none;width:var(--tile,28px);height:var(--tile,28px);border:0;border-radius:50%;background:transparent;color:#b9bdb8;cursor:pointer}
             :host([data-collapsed="true"]) .grip svg{transform:none}
             slot{display:contents}
-        </style><div class="bar"><button class="grip" type="button" aria-label="Przesuń pasek zwiniętych dodatków" title="Przeciągnij pasek. Strzałki przesuwają go o 10 px."><svg viewBox="0 0 12 18" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="8" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="8" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="8" cy="14" r="1"/></svg></button><div class="items" id="gogatki-dock-tiles"><div class="gift-slot" hidden><slot name="gift"></slot></div><div class="tiles"><slot></slot></div></div><div class="persistent-tiles" hidden><slot name="persistent"></slot></div></div>`;
+        </style><div class="bar"><button class="grip" type="button" aria-label="Przesuń pasek zwiniętych dodatków" title="Przeciągnij pasek. Strzałki przesuwają go o 10 px."><svg viewBox="0 0 18 6" width="18" height="6" fill="currentColor" aria-hidden="true"><circle cx="5" cy="3" r="1"/><circle cx="9" cy="3" r="1"/><circle cx="13" cy="3" r="1"/></svg></button><div class="items" id="gogatki-dock-tiles"><div class="gift-slot" hidden><slot name="gift"></slot></div><div class="tiles"><slot></slot></div></div><div class="persistent-tiles" hidden><slot name="persistent"></slot></div></div>`;
         // Slotted light-DOM panels retain their existing scoped game styles.
         const style = document.createElement('style');
         style.textContent = `
             :root #gogatki-tile-dock > [data-gogatki-docked]{position:static!important;inset:auto!important;transform:none!important;float:none!important;margin:0!important;flex:0 0 auto!important;align-self:center;max-width:100%}
             :root #gogatki-tile-dock > [data-gogatki-docked]:not(#standalone-free-gift){display:none!important}
             :root #gogatki-tile-dock > #standalone-free-gift[data-gogatki-docked]{max-width:none!important}
-            :root #gogatki-tile-dock > .gogatki-dock-toggle{all:initial;box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;align-self:center!important;width:var(--tile,28px)!important;height:var(--tile,28px)!important;padding:0!important;margin:0!important;border:1px solid #668298!important;border-radius:4px!important;background:#252b31!important;color:#12c9bd!important;opacity:1!important;filter:none!important;box-shadow:none!important;font:12px/1 Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important;cursor:pointer;touch-action:manipulation}
-            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="false"]{color:#74838d!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle{all:initial;box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;align-self:center!important;width:var(--tile,28px)!important;height:var(--tile,28px)!important;padding:0!important;margin:0!important;border:1px solid transparent!important;border-radius:50%!important;background:transparent!important;color:#b9bdb8!important;opacity:1!important;filter:none!important;box-shadow:none!important;font:12px/1 Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important;cursor:pointer;touch-action:manipulation}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="false"]{color:#737b76!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[data-active]{font-weight:bold!important;font-size:16px!important}
-            :root #gogatki-tile-dock > .gogatki-dock-toggle[aria-expanded="true"]{border-color:#12c9bd!important;background:#173838!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle:hover{background:#ffffff0d!important;color:#eef0eb!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle[aria-expanded="true"],:root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="true"]{color:#12c9bd!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle:focus-visible{outline:2px solid #12c9bd!important;outline-offset:2px}
             :root #gogatki-tile-dock > .gogatki-dock-toggle::before,:root #gogatki-tile-dock > .gogatki-dock-toggle::after{content:none!important;display:none!important}
-            :root #gogatki-tile-dock > .gogatki-dock-toggle svg{display:block!important;width:18px!important;height:18px!important;color:#12c9bd!important;pointer-events:none!important}
-            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="false"] svg{color:#74838d!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle svg{display:block!important;width:18px!important;height:18px!important;color:inherit!important;pointer-events:none!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[data-auto-attack="true"]{border-color:#ff5964!important;background:#402429!important;color:#ff3b45!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[data-auto-attack="true"] svg{color:#ff3b45!important}
         `;
@@ -147,24 +151,44 @@
                 return;
             }
             const initial = grip.getBoundingClientRect();
-            const x = Math.max(initial.width / 2 + 5, Math.min(window.innerWidth - initial.width / 2 - 5, window.innerWidth - anchor.right));
-            const y = Math.max(initial.height / 2 + 5, Math.min(window.innerHeight - initial.height / 2 - 5, anchor.top));
             const tile = parseFloat(host.style.getPropertyValue('--tile')) || 28;
+            const giftSize = parseFloat(host.style.getPropertyValue('--gift-size')) || tile;
+            const giftSpace = parseFloat(host.style.getPropertyValue('--gift-space')) || 0;
+            const minSpan = 32 + (otherTiles.hidden ? giftSize : tile + giftSpace);
+            // The expanded tab sits in the middle of the shell. Leave room on both
+            // sides for at least one icon, and wrap/scroll the remaining contents.
+            const minX = !collapsed && !vertical ? Math.min(minSpan / 2, window.innerWidth / 2) : initial.width / 2 + 5;
+            const minY = !collapsed && vertical ? Math.min(minSpan / 2, window.innerHeight / 2) : initial.height / 2 + 5;
+            const endX = !collapsed && vertical ? initial.width / 2 + tile + 10 : minX;
+            const endY = !collapsed && !vertical ? initial.height / 2 + tile + 10 : minY;
+            const x = Math.max(minX, Math.min(window.innerWidth - endX, window.innerWidth - anchor.right));
+            const y = Math.max(minY, Math.min(window.innerHeight - endY, anchor.top));
             // Keep the enlarged Gift visible at screen edges without moving the grip.
-            const cross = vertical ? x : y;
+            const giftBox = giftSlot.getBoundingClientRect();
+            const oldGiftOffset = parseFloat(host.style.getPropertyValue('--gift-offset')) || 0;
+            const cross = vertical ? x + giftBox.left + giftBox.width / 2 - initial.left - initial.width / 2 - oldGiftOffset :
+                y + giftBox.top + giftBox.height / 2 - initial.top - initial.height / 2 - oldGiftOffset;
             const crossLimit = vertical ? window.innerWidth : window.innerHeight;
-            const giftHalf = (parseFloat(host.style.getPropertyValue('--gift-size')) || tile) / 2;
+            const giftHalf = giftSize / 2;
             const giftOffset = Math.max(giftHalf, Math.min(crossLimit - giftHalf, cross)) - cross;
             host.style.setProperty('--gift-offset', giftOffset + 'px');
-            // Wrap/scroll away from the grip instead of moving it as the contents grow.
+            // Preserve the arrow direction and pinned-icon layout when collapsed.
             const backwards = vertical ? window.innerHeight - y < tile + 32 && y > window.innerHeight / 2 : window.innerWidth - x < tile + 32 && x > window.innerWidth / 2;
             const direction = vertical ? (backwards ? 'up' : 'down') : (backwards ? 'left' : 'right');
             host.dataset.direction = direction;
-            const maxWidth = vertical ? 2 * Math.min(x, window.innerWidth - x) : (backwards ? x : window.innerWidth - x) + initial.width / 2 + 5;
-            const maxHeight = vertical ? (backwards ? y : window.innerHeight - y) + initial.height / 2 + 5 : window.innerHeight - y + initial.height / 2 + 5;
+            let maxWidth, maxHeight;
+            if (collapsed) {
+                maxWidth = vertical ? 2 * Math.min(x, window.innerWidth - x) : (backwards ? x : window.innerWidth - x) + initial.width / 2 + 5;
+                maxHeight = vertical ? (backwards ? y : window.innerHeight - y) + initial.height / 2 + 5 : window.innerHeight - y + initial.height / 2 + 5;
+            } else {
+                maxWidth = vertical ? window.innerWidth - x - initial.width / 2 : 2 * Math.min(x, window.innerWidth - x);
+                maxHeight = vertical ? 2 * Math.min(y, window.innerHeight - y) : window.innerHeight - y - initial.height / 2;
+            }
+            const widthPadding = vertical ? 10 : collapsed ? initial.width + 14 : 32;
+            const heightPadding = !vertical ? 10 : collapsed ? initial.height + 14 : 32;
             host.style.maxWidth = maxWidth + 'px';
-            host.style.setProperty('--tiles-max-width', Math.max(0, maxWidth - (vertical ? 10 : initial.width + 14)) + 'px');
-            host.style.setProperty('--tiles-max-height', Math.max(0, maxHeight - (vertical ? initial.height + 14 : 10)) + 'px');
+            host.style.setProperty('--tiles-max-width', Math.max(0, maxWidth - widthPadding) + 'px');
+            host.style.setProperty('--tiles-max-height', Math.max(0, maxHeight - heightPadding) + 'px');
             const box = host.getBoundingClientRect();
             const handle = grip.getBoundingClientRect();
             host.style.right = (window.innerWidth - x - box.width + handle.left - box.left + handle.width / 2) + 'px';
