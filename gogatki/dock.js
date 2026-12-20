@@ -204,14 +204,14 @@
             .tiles{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;min-height:0;max-width:calc(var(--tiles-max-width,calc(100vw - 54px)) - var(--gift-space,0px));max-height:var(--tiles-max-height,calc(100vh - 20px));overflow:auto}
             .gift-slot[hidden],.tiles[hidden],.persistent-tiles[hidden]{display:none!important}
             :host([data-direction="left"]) .bar{flex-direction:row-reverse}
-            :host([data-orientation="vertical"]) .bar{flex-direction:column;align-items:center}
+            :host([data-orientation="vertical"]) .bar{flex-direction:column;align-items:flex-start}
             :host([data-orientation="vertical"]) .grip{width:28px;height:18px}
             :host([data-orientation="vertical"]) .grip svg{transform:rotate(90deg)}
-            :host([data-orientation="vertical"]) .items{flex-direction:column;align-items:center}
+            :host([data-orientation="vertical"]) .items{flex-direction:column;align-items:flex-start}
             :host([data-orientation="vertical"]) .persistent-tiles{flex-direction:column}
             :host([data-orientation="vertical"]) .gift-slot{width:28px;height:var(--gift-size,28px);transform:translateX(var(--gift-offset,0px))}
             :host([data-orientation="vertical"][data-direction="up"]) .bar{flex-direction:column-reverse}
-            :host([data-orientation="vertical"]) .tiles{flex-direction:column;flex-wrap:nowrap;max-width:var(--tiles-max-width,calc(100vw - 26px));max-height:calc(var(--tiles-max-height,calc(100vh - 56px)) - var(--gift-space,0px))}
+            :host([data-orientation="vertical"]) .tiles{display:grid;grid-auto-flow:column;grid-auto-columns:var(--tile,28px);grid-template-rows:repeat(var(--tile-rows,var(--tile-count,1)),var(--tile,28px));align-content:start;height:var(--tiles-main-size,max-content);max-width:var(--tiles-max-width,calc(100vw - 26px));max-height:calc(var(--tiles-max-height,calc(100vh - 56px)) - var(--gift-space,0px))}
             :host([data-collapsed="true"]) .items{display:none!important}
             :host([data-collapsed="true"]) .grip{width:var(--tile,28px);height:var(--tile,28px);color:#12c9bd;cursor:pointer}
             :host([data-collapsed="true"]) .grip svg{transform:none}
@@ -303,11 +303,21 @@
             const backwards = vertical ? window.innerHeight - y < tile + 32 && y > window.innerHeight / 2 : window.innerWidth - x < tile + 32 && x > window.innerWidth / 2;
             const direction = vertical ? (backwards ? 'up' : 'down') : (backwards ? 'left' : 'right');
             host.dataset.direction = direction;
-            const maxWidth = vertical ? 2 * Math.min(x, window.innerWidth - x) : (backwards ? x : window.innerWidth - x) + initial.width / 2 + 5;
+            const maxWidth = (vertical || !backwards ? window.innerWidth - x : x) + initial.width / 2 + 5;
             const maxHeight = vertical ? (backwards ? y : window.innerHeight - y) + initial.height / 2 + 5 : window.innerHeight - y + initial.height / 2 + 5;
             host.style.maxWidth = maxWidth + 'px';
             host.style.setProperty('--tiles-max-width', Math.max(0, maxWidth - (vertical ? 10 : initial.width + 14)) + 'px');
             host.style.setProperty('--tiles-max-height', Math.max(0, maxHeight - (vertical ? initial.height + 14 : 10)) + 'px');
+            if (vertical) {
+                // Fill columns like the horizontal dock fills rows, with the grip
+                // anchored at the leading corner instead of centering over all columns.
+                const count = Number(host.style.getPropertyValue('--tile-count')) || 0;
+                const giftSpace = parseFloat(host.style.getPropertyValue('--gift-space')) || 0;
+                const available = Math.max(0, maxHeight - initial.height - 14 - giftSpace);
+                const rows = Math.max(1, Math.min(count, Math.floor((available + 4) / (tile + 4))));
+                host.style.setProperty('--tile-rows', String(rows));
+                host.style.setProperty('--tiles-main-size', Math.min(Math.max(0, count * (tile + 4) - 4), available) + 'px');
+            }
             const box = host.getBoundingClientRect();
             const handle = grip.getBoundingClientRect();
             host.style.right = (window.innerWidth - x - box.width + handle.left - box.left + handle.width / 2) + 'px';
@@ -465,7 +475,9 @@
             const hasGift = !!entries.get('standalone-free-gift')?.docked;
             const giftSize = hasGift && entries.get('standalone-free-gift').node.dataset.reward === 'true' ? 42 : 28;
             giftSlot.hidden = !hasGift;
-            otherTiles.hidden = !specs.some(spec => !spec.gift && entries.has(spec.id));
+            const tileCount = specs.filter(spec => !spec.gift && entries.has(spec.id)).length;
+            otherTiles.hidden = tileCount === 0;
+            host.style.setProperty('--tile-count', String(tileCount));
             updatePersistentTiles();
             host.style.setProperty('--gift-size', giftSize + 'px');
             host.style.setProperty('--gift-space', hasGift && !otherTiles.hidden ? (giftSize + 4) + 'px' : '0px');
