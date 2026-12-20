@@ -13,6 +13,3 @@ GogatkiRuntime.register({
     start(){
 """ + runtime + '\nstartMargoLabDepo(' + json.dumps(bundle, ensure_ascii=False) + ');\n    }\n});\n'
 (root / 'gogatki/modules/depo-plus.js').write_text(module)
-
-from native_windows import integrate as integrate_native_windows
-integrate_native_windows(Path(__file__).resolve().parents[1] / 'gogatki/modules/depo-plus.js')

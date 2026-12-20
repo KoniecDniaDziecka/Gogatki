@@ -1,188 +1,7 @@
-// GOGATKI-NATIVE-WINDOWS-BEGIN
-// Gogatki native windows. Uses Margonem/MargoLab DOM classes; game and theme CSS own the skin.
-(() => {
- 'use strict';
- const w=unsafeWindow,doc=w.document;
- if(w.GogatkiWindows?.version>=1)return;
- const surfaces=new WeakMap(),styled=new WeakMap(),decorated=new WeakSet();let serial=0;
- const legacy={
-  'standalone-fullmetal':{control:'[data-min]',event:'contextmenu'},
-  'standalone-loot-filter':{control:'[data-settings]',event:'click'},
-  'wolacz-global-panel':{control:'[aria-label="Uchwyt do przesuwania przycisku"]',event:'contextmenu'}
- };
- const selector=Object.keys(legacy).map(id=>'#'+id).join(',');
- const cosmetic=/^(?:all|color|background(?:-.+)?|border(?:-.+)?|box-shadow|text-shadow|font(?:-.+)?|letter-spacing|accent-color|appearance|-webkit-appearance|-webkit-text-.+|scrollbar-color|color-scheme|content|fill|stroke)$/;
- const palette=/#(?:171b20|252b31|668298|12c9bd|c7d0d9|b1c0cb|38566c|6d879a|171719\w*|dce6ee|c0ced8|edf3f7|eee)(?![\da-f])/i;
- function root(host){return host?.__gogatkiSurface||host?.shadowRoot||null}
- function addClasses(node,...names){const missing=names.filter(name=>!node.classList.contains(name));if(missing.length)node.classList.add(...missing)}
- function styleText(text,host,scoped){
-  const sheet=new w.CSSStyleSheet();try{sheet.replaceSync(text)}catch{return ''}
-  const hostSelector='#'+w.CSS.escape(host.id),surfaceSelector=hostSelector+' > [data-gogatki-surface]';
-  function rules(list){let layout='',skin='';
-   for(const rule of list){
-    if(rule.type===w.CSSRule.STYLE_RULE){
-     if(/(?:input|\.info-icon)[^,{]*::?(?:before|after)/.test(rule.selectorText))continue;
-     let selected=rule.selectorText;
-     if(scoped)selected=selected.split(/,(?![^()]*\))/).map(part=>{
-      part=part.trim();if(part.includes(hostSelector))return part;if(part.includes(':host'))return part.replace(/:host\(([^)]+)\)/g,hostSelector+'$1').replaceAll(':host',hostSelector);
-      return surfaceSelector+' '+part;
-     }).join(',');
-     let geometry='',appearance='';
-     for(const property of rule.style){
-      const value=rule.style.getPropertyValue(property),priority=rule.style.getPropertyPriority(property);
-      if(cosmetic.test(property)){
-       if(/input(?:\[type[=\s"']*checkbox|:checked)/.test(rule.selectorText))continue;
-       if(property!=='all')appearance+=property+':'+value+';';
-      }else geometry+=property+':'+value+(priority?'!important':'')+';';
-     }
-     if(geometry)layout+=selected+'{'+geometry+'}';
-     if(appearance){if(/\.launcher|\.gear|#gear|\.q-control|\.strategy-control|\.auto-active|\.collapsed/.test(rule.selectorText))layout+=selected+'{'+appearance+'}';else skin+=selected+'{'+appearance+'}'}
-    }else if(rule.type===w.CSSRule.MEDIA_RULE||rule.type===w.CSSRule.SUPPORTS_RULE){
-     const nested=rules(rule.cssRules),at=rule.cssText.slice(0,rule.cssText.indexOf('{'));
-     if(nested.layout)layout+=at+'{'+nested.layout+'}';if(nested.skin)skin+=at+'{'+nested.skin+'}';
-    }else layout+=rule.cssText;
-   }return{layout,skin};
-  }
-  const result=rules(sheet.cssRules);
-  return '@layer gogatki-native-layout-skin {'+result.skin+'}\n'+result.layout;
- }
- function scopeStyles(surface,host){
-  for(const style of surface.querySelectorAll('style')){
-   if(styled.get(style)===style.textContent)continue;
-   const next=styleText(style.textContent,host,true);style.textContent=next;styled.set(style,next);
-  }
- }
- function isCompact(host,panel){return panel.classList.contains('collapsed')||host.dataset.compact==='true'}
- function close(host,panel,header){
-  const overrides={
-   'smart-autofight-standalone':{control:'.q-control',event:'click'},
-   'gogatki-proximity-build':{control:'.gear',event:'click'},
-   'gogatki-mapa-plus-settings':{control:'.toggle',event:'click'},
-   'spell-trigger-battle-queue':{host:doc.getElementById('spell-trigger-standalone'),control:'.strategy-control',event:'contextmenu'}
-  };
-  const config=overrides[host.id]||legacy[host.id]||{},owner=config.host||host;
-  const controlSelector=config.control||'.gear,#gear,.q-control,.strategy-control,.control,[data-settings]';
-  const control=(root(owner)||owner).querySelector(controlSelector);
-  if(control){
-   const type=config.event||'contextmenu';
-   control.dispatchEvent(new w.MouseEvent(type,{bubbles:true,cancelable:true}));
-  }else if(panel.matches('[role="dialog"]')||host.id.includes('claim'))host.hidden=true;
-  else host.hidden=true;
- }
- function frame(host,panel){
-  let header=panel.querySelector(':scope > header,:scope > .header-label-positioner');
-  if(!header&&host.id==='wolacz-global-panel'){
-   header=doc.createElement('header');header.className='gogatki-legacy-header';header.innerHTML='<strong>WoÅ‚acz Kolosy</strong>';panel.append(header);
-   header.addEventListener('pointerdown',event=>{if(event.button===0&&!event.target.closest('button'))panel.querySelector(legacy[host.id].control)?.dispatchEvent(new w.PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:event.pointerId,button:event.button,clientX:event.clientX,clientY:event.clientY}))});
-  }
-  if(!header||header.tagName==='STYLE')return;
-  const compact=isCompact(host,panel);
-  for(const name of ['c-window','border-window','transparent','ml-window'])panel.classList.toggle(name,!compact);
-  addClasses(panel,'gogatki-native-window');panel.dataset.opacityLvl='3';
-  header.classList.toggle('header-label-positioner',!compact);addClasses(header,'gogatki-native-header');
-  if(!decorated.has(panel)){
-   decorated.add(panel);
-   const title=header.querySelector('strong,b,h2,.title,.name,[id*="title"],[data-name]');
-   if(title){
-    const label=doc.createElement('div');label.className='header-label gogatki-native-title';
-    const left=doc.createElement('div'),right=doc.createElement('div');left.className='left-decor';right.className='right-decor';
-    title.before(label);label.append(left,right,title);addClasses(title,'text');title.setAttribute('name',title.textContent.trim());
-   }
-   const content=panel.querySelector(':scope > main,:scope > .content');
-   if(content)addClasses(content,'content','inner-content');
-   let button=header.querySelector('.close,[data-close],[aria-label="Zamknij"]');
-   if(!button){
-    button=doc.createElement('button');button.type='button';button.setAttribute('aria-label','Zamknij okno dodatku');
-    button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();close(host,panel,header)});
-   }
-   addClasses(button,'close-button');button.innerHTML='<div class="ie-icon ie-icon-close"></div>';
-   for(const type of ['pointerdown','mousedown'])button.addEventListener(type,event=>event.stopPropagation());
-   const corner=doc.createElement('div');corner.className='close-button-corner-decor gogatki-native-close';header.append(corner);corner.append(button);
-   for(const name of ['border-image','c-window__bottom-bar']){const decoration=doc.createElement('div');decoration.className=name;decoration.setAttribute('aria-hidden','true');if(name==='c-window__bottom-bar')decoration.innerHTML='<div class="interface-element-bottom-bar-background-stretch"></div>';panel.append(decoration)}
-  }
-  for(const node of panel.querySelectorAll('button,[role="button"],input,textarea,select')){
-   if(node.matches('input[type="checkbox"]')){
-    const parent=node.closest('label,.checkbox-custom');if(parent)addClasses(parent,'checkbox-custom','c-checkbox');
-   }else if(node.matches('input:not([type="button"]),textarea,select'))addClasses(node,'default');
-   else if(!header.contains(node)&&!node.classList.contains('item-slot'))addClasses(node,'bck','button','small',...(node.matches('.red,.danger')?[]:['green']));
-  }
-  if(!compact)for(const node of [panel,header,...panel.querySelectorAll('button,input,textarea,select')]){
-   for(const property of [...node.style])if(cosmetic.test(property)&&(palette.test(node.style.getPropertyValue(property))||[panel,header].includes(node)&&/^(?:background.*|border.*|box-shadow|color|font.*)$/.test(property)))node.style.removeProperty(property);
-  }
- }
- function normalize(surface,host){
-  scopeStyles(surface,host);
-  const panel=surface.querySelector(':scope > .panel,:scope > section,:scope > [role="dialog"],:scope > .box');
-  if(panel)frame(host,panel);
- }
- function createSurface(host){
-  if(surfaces.has(host))return surfaces.get(host);
-  if(!host.id)host.id='gogatki-native-host-'+(++serial);
-  const surface=doc.createElement('div');surface.dataset.gogatkiSurface='';surface.host=host;
-  surface.getElementById=id=>surface.querySelector('#'+w.CSS.escape(id));host.__gogatkiSurface=surface;
-  const html=Object.getOwnPropertyDescriptor(w.Element.prototype,'innerHTML');
-  Object.defineProperty(surface,'innerHTML',{get(){return html.get.call(this)},set(value){
-   const template=doc.createElement('template');template.innerHTML=value;
-   for(const style of template.content.querySelectorAll('style')){style.textContent=styleText(style.textContent,host,true);styled.set(style,style.textContent)}
-   html.set.call(this,template.innerHTML);
-   for(const style of this.querySelectorAll('style'))styled.set(style,style.textContent);
-   normalize(this,host);
-  }});
-  host.append(surface);surfaces.set(host,surface);
-  let pending=false;
-  const observer=new w.MutationObserver(()=>{if(!pending){pending=true;w.queueMicrotask(()=>{pending=false;normalize(surface,host)})}});
-  observer.observe(surface,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
-  return surface;
- }
- function legacyStyles(){
-  for(const style of doc.querySelectorAll('style')){
-   const text=style.textContent;if(styled.get(style)===text||text.includes('html[data-cyberpunk')||text.length>90000)continue;
-   if(Object.keys(legacy).some(id=>text.includes('#'+id))){const next=styleText(text,{id:'gogatki-native-legacy'},false);style.textContent=next;styled.set(style,next)}
-  }
- }
- function scanLegacy(){legacyStyles();for(const panel of doc.querySelectorAll(selector))frame(panel,panel)}
- const fallback=doc.createElement('style');fallback.dataset.gogatkiNativeBase='';fallback.textContent=`
- @layer gogatki-native-fallback {
-  .gogatki-native-window{font:12px/1.35 Arial,sans-serif;color:#d4d4d4;background:#171717;border:1px solid #888;border-radius:4px}
-  .gogatki-native-window .header-label .text{font-size:11px;color:#e5dfc2}
-  .gogatki-native-window input[type=checkbox]{appearance:auto;accent-color:#6e9b2b}
-  .gogatki-native-window .bck.button{color:#e5dfc2;background:#263514;border:1px solid #82925b;border-radius:4px}
- }
- [data-gogatki-surface]{display:contents}
- .gogatki-native-window{box-sizing:border-box;isolation:isolate}
- #wolacz-global-panel:not([data-compact="true"]){padding-top:26px}
- #wolacz-global-panel > .gogatki-legacy-header{position:absolute;inset:0 0 auto;height:26px}
- #wolacz-global-panel[data-compact="true"] > .gogatki-legacy-header{display:none!important}
- [data-gogatki-surface] > .gogatki-native-window{position:relative}
- .gogatki-native-header{position:relative;z-index:2;box-sizing:border-box;min-height:26px;flex-shrink:0}
- .gogatki-native-window > .content{position:relative;z-index:1}
- .gogatki-native-header > .header-label{pointer-events:none;position:absolute;inset:0 28px;display:flex;align-items:center;justify-content:center;overflow:hidden}
- .gogatki-native-header > .header-label .text{position:static;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;margin:0;padding:0;pointer-events:none}
- .gogatki-native-header > .header-label :is([role="button"],[tabindex],a){pointer-events:auto}
- .gogatki-native-header > button{position:relative;z-index:2;flex-shrink:0}
- .gogatki-native-header .gogatki-native-close{position:absolute;right:3px;top:3px;z-index:3;display:flex;align-items:center;justify-content:center;width:22px;height:22px}
- .gogatki-native-close > .close-button{display:grid;place-items:center;flex:none;width:22px;height:22px;padding:0;min-height:0;cursor:pointer}
- .gogatki-native-window > .border-image,.gogatki-native-window > .c-window__bottom-bar{pointer-events:none;z-index:-1}
- .gogatki-native-window.collapsed .gogatki-native-title,[data-compact="true"] .gogatki-native-title{display:contents!important}
- .gogatki-native-window.collapsed .gogatki-native-title > :is(.left-decor,.right-decor),[data-compact="true"] .gogatki-native-title > :is(.left-decor,.right-decor),
- .gogatki-native-window.collapsed .gogatki-native-close,.gogatki-native-window.collapsed > .border-image,.gogatki-native-window.collapsed > .c-window__bottom-bar,
- [data-compact="true"] .gogatki-native-close,[data-compact="true"] > .border-image,[data-compact="true"] > .c-window__bottom-bar{display:none!important}
- .gogatki-native-window [hidden]{display:none!important}
- `;
- function install(){(doc.head||doc.documentElement).append(fallback);scanLegacy();let pending=false;const observer=new w.MutationObserver(records=>{
-  if(pending||!records.some(r=>r.type==='attributes'||r.target.nodeName==='STYLE'||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.tagName==='STYLE'||n.matches?.(selector)||n.querySelector?.(selector)))))return;
-  pending=true;w.queueMicrotask(()=>{pending=false;scanLegacy()});
- });observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-compact']});w.addEventListener('pagehide',()=>observer.disconnect(),{once:true})}
- w.GogatkiWindows=Object.freeze({version:1,createSurface,root,hasFocus:host=>!!host&&(doc.activeElement===host||host.contains(doc.activeElement))});
- if(doc.documentElement)install();else doc.addEventListener('DOMContentLoaded',install,{once:true});
-})();
-
-// GOGATKI-NATIVE-WINDOWS-END
-
 // Lootfilter 1.2.1 â€” LPM: okno, PPM: dziaÅ‚anie filtrÃ³w.
 GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry Å‚upu, szansa na Å‚up i Lega info na czat klanowy",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
-    const gogatkiRoot = unsafeWindow.GogatkiWindows.root(document.querySelector('#gogatek-panel'));
+    const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
     if (gogatkiRoot && !gogatkiRoot.getElementById('gogatki-anty-x-checkboxes')) {
         const checkboxStyle = document.createElement('style');
         checkboxStyle.id = 'gogatki-anty-x-checkboxes';
@@ -197,7 +16,7 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry Å
     tileStyle.textContent = ":root #standalone-loot-filter[data-compact=\"true\"]{box-sizing:border-box;height:__TILE_HEIGHT__;min-height:0}:root #standalone-loot-filter[data-compact=\"true\"] header{box-sizing:border-box;height:calc(__TILE_HEIGHT__ - 2px);min-height:0;align-items:center}:root #standalone-loot-filter[data-compact=\"true\"] header button{min-height:0}:root #standalone-loot-filter{background:#171b20!important;color:#dce6ee!important;opacity:1!important;filter:none!important;mix-blend-mode:normal!important;isolation:isolate;font-family:Arial,sans-serif!important;font-weight:400!important;font-style:normal!important}\n:root #standalone-loot-filter,:root #standalone-loot-filter *{font-family:Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important;-webkit-text-fill-color:currentColor!important;letter-spacing:normal!important}\n:root #standalone-loot-filter header{background:#252b31!important}\n:root #standalone-loot-filter{color:#dce6ee!important}\n:root #standalone-loot-filter label,:root #standalone-loot-filter .slot-label{color:#c0ced8!important}\n:root #standalone-loot-filter legend,:root #standalone-loot-filter strong,:root #standalone-loot-filter header b{color:#edf3f7!important}\n:root #standalone-loot-filter small{color:#b1c0cb!important}\n:root #standalone-loot-filter input:not([type=\"checkbox\"]),:root #standalone-loot-filter select,:root #standalone-loot-filter textarea{color:#dce6ee!important}\n:root #standalone-loot-filter input::placeholder,:root #standalone-loot-filter textarea::placeholder{color:#8fa2b0!important;opacity:1}\n:root #standalone-loot-filter button{color:#dce6ee!important}\n:root #standalone-loot-filter header button:has(svg),:root #standalone-loot-filter button:has(svg){display:inline-flex;align-items:center;justify-content:center;color:#12c9bd!important}\n:root #standalone-loot-filter [aria-label^=\"Uchwyt\"]{color:#b1c0cb!important}\n:root #standalone-loot-filter button svg{display:block;max-width:100%;max-height:100%;flex-shrink:0}\n:root #standalone-fullmetal [data-status]{color:#b1c0cb!important}\n:root #standalone-fullmetal [data-usage]{color:#c0ced8!important}\n:root #e2-caller-panel .e2-ide{color:#12c9bd!important}\n\n:root #standalone-loot-filter label{font-size:12px!important;font-weight:400!important}\n:root #standalone-loot-filter legend,:root #standalone-loot-filter strong,:root #standalone-loot-filter header b{font-weight:600!important}\n:root #standalone-loot-filter input:not([type=\"checkbox\"]),:root #standalone-loot-filter select,:root #standalone-loot-filter textarea{font-size:12px!important;background:#1b242c}\n:root #e2-caller-panel,:root #wolacz-global-panel > div:first-child{background:#252b31!important}\n:root #e2-caller-panel .e2-auto{font-size:11px!important}\n\n:root #standalone-loot-filter label:has(>input[type=\"checkbox\"]){display:flex!important;align-items:center;gap:6px;line-height:1.4}\n:root #standalone-loot-filter[data-compact=\"true\"] header label:has(>input[type=\"checkbox\"]){display:contents!important}\n:root #standalone-loot-filter input[type=\"checkbox\"]{-webkit-appearance:none!important;appearance:none!important;box-sizing:border-box!important;position:relative!important;transform:none!important;filter:none!important;display:grid!important;place-content:center!important;width:14px!important;height:14px!important;min-width:14px!important;min-height:14px!important;flex:none!important;padding:0!important;margin:0!important;border:1px solid #668298!important;border-radius:3px!important;background:#252b31!important;background-image:none!important;box-shadow:none!important;cursor:pointer;font:12px Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important}\n:root #standalone-loot-filter input[type=\"checkbox\"]:checked{border-color:#668298!important;background:#252b31!important;background-image:none!important}\n:root #standalone-loot-filter input[type=\"checkbox\"]::before{content:none!important;display:none!important}\n:root #standalone-loot-filter input[type=\"checkbox\"]::after{content:none!important;display:none!important}\n:root #standalone-loot-filter input[type=\"checkbox\"]:checked::after{content:'âœ“'!important;display:block!important;position:static!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;transform:none!important;background:none!important;box-shadow:none!important;color:#12c9bd!important;-webkit-text-fill-color:#12c9bd!important;-webkit-text-stroke:0!important;text-shadow:none!important;font:12px/12px Arial,sans-serif!important}\n:root #standalone-loot-filter input[type=\"checkbox\"]:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}\n:root #standalone-loot-filter input[type=\"checkbox\"]:disabled{opacity:.45;cursor:not-allowed}\n\n:root #standalone-loot-filter[data-compact=\"true\"] [data-enabled]{display:none!important}\n\n:root #standalone-loot-filter[data-compact=\"true\"]{width:__TILE_HEIGHT__;height:__TILE_HEIGHT__;overflow:hidden}\n:root #standalone-loot-filter[data-compact=\"true\"] header{display:flex;justify-content:center;padding:0;gap:0}\n:root #standalone-loot-filter[data-compact=\"true\"] [data-settings]{display:none!important}\n:root #standalone-loot-filter[data-compact=\"true\"] [data-name]{width:100%;height:100%;cursor:pointer}\n:root #standalone-loot-filter[data-compact=\"true\"] [data-name]:focus-visible{outline:2px solid #12c9bd;outline-offset:-3px}\n".replaceAll('__TILE_HEIGHT__', tileHeight + 'px');
     document.head.appendChild(tileStyle);
     // Centre the existing panel grip without replacing its button or event handlers.
-    const panelGrip = unsafeWindow.GogatkiWindows.root(document.querySelector('#gogatek-panel'))?.querySelector('.move');
+    const panelGrip = document.querySelector('#gogatek-panel')?.shadowRoot?.querySelector('.move');
     if (panelGrip && !panelGrip.dataset.gogatkiCentered) {
         const width = panelGrip.getBoundingClientRect().width;
         panelGrip.innerHTML = "<svg viewBox=\"0 0 12 18\" width=\"10\" height=\"16\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;pointer-events:none;flex-shrink:0;fill:currentColor\"><circle cx=\"4\" cy=\"4\" r=\"1\"/><circle cx=\"8\" cy=\"4\" r=\"1\"/><circle cx=\"4\" cy=\"9\" r=\"1\"/><circle cx=\"8\" cy=\"9\" r=\"1\"/><circle cx=\"4\" cy=\"14\" r=\"1\"/><circle cx=\"8\" cy=\"14\" r=\"1\"/></svg>";
@@ -264,7 +83,7 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry Å
         return {process,change,destroy};
     }
     function mountLegaInfoSettings(host, getConfig, save, notify) {
-        const root=unsafeWindow.GogatkiWindows.createSurface(host);
+        const root=host.attachShadow({mode:'open'});
         root.innerHTML=`<style>
             :host{all:initial;display:block;color-scheme:dark}*{box-sizing:border-box;text-shadow:none}
             details{font:12px/1.4 Arial,sans-serif;color:#c7d0d9;border:1px solid #668298;border-radius:4px;padding:6px;margin:7px 0;background:#171b20}
@@ -428,7 +247,7 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry Å
             if (!tip) {
                 const host = doc.createElement('div'); host.dataset.gogatkiLootChanceTip = ''; host.hidden = true;
                 host.style.cssText = 'position:fixed;z-index:2147483647;width:242px;max-width:calc(100vw - 12px)';
-                const root = unsafeWindow.GogatkiWindows.createSurface(host);
+                const root = host.attachShadow({ mode: 'open' });
                 root.innerHTML = `<style>:host{all:initial;display:block;font:12px/1.4 Arial,sans-serif;color:#c7d0d9}:host([hidden]){display:none!important}*{box-sizing:border-box;font:inherit;text-shadow:none}.box{padding:8px;background:#171b20;border:1px solid #668298;border-radius:4px;max-height:calc(100vh - 12px);overflow:auto}.name{color:#12c9bd;font-weight:bold;margin-bottom:6px}.row{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid #252b31}.row span{overflow-wrap:anywhere}small{display:block;font-size:11px;color:#b1c0cb;margin-top:6px}</style><div class="box" role="tooltip"><div class="name"></div><div class="rows"></div><small></small></div>`;
                 doc.body.append(host); tip = { host, root };
                 host.addEventListener('mouseleave', event => { if (!tipFor?.host.contains(event.relatedTarget)) hideTip(); });
@@ -482,7 +301,7 @@ GogatkiRuntime.register({id:"lootfilter",name:"Lootfilter",description:"Filtry Å
                     const position = { value: slot.style.getPropertyValue('position'), priority: slot.style.getPropertyPriority('position') };
                     const host = doc.createElement('span'); host.dataset.gogatkiLootChance = id;
                     host.style.cssText = 'position:absolute;left:50%;top:-14px;transform:translateX(-50%);z-index:50;';
-                    const root = unsafeWindow.GogatkiWindows.createSurface(host);
+                    const root = host.attachShadow({ mode: 'open' });
                     root.innerHTML = `<style>:host{all:initial;display:block}button{all:initial;box-sizing:border-box;display:block;white-space:nowrap;cursor:help;color:var(--chance-color,#b1c0cb);background:#171b20;border:1px solid #668298;border-radius:3px;padding:0 4px;font:11px/15px Arial,sans-serif;text-shadow:none}button:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}</style><button type="button"></button>`;
                     entry = { host, button: root.querySelector('button'), slot, position, changedPosition: page.getComputedStyle(slot).position === 'static' };
                     if (entry.changedPosition) slot.style.position = 'relative';

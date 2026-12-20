@@ -4,19 +4,6 @@ Poradnik dla osoby rozwijającej panel [KoniecDniaDziecka/Gogatki](https://githu
 
 Potrzebujesz konta GitHub z prawem zapisu do repozytorium (albo własnego forka i pull requesta), edytora tekstu oraz Tampermonkey do sprawdzenia działania w grze. Do lokalnych kontroli przydadzą się Node.js i Python 3. Znajomość podstaw JavaScript jest potrzebna do napisania samego dodatku.
 
-
-## Natywne okna gry
-
-Okna Gogatków korzystają teraz ze struktury `.c-window.border-window` tak jak MargoLab. Ramkę, tło, tytuł, przyciski i pola formularzy styluje Margonem; włączony motyw automatycznie zmienia ich wygląd. Nie kopiuj kolorów motywu do kodu dodatku ani nie zamykaj okna w Shadow DOM.
-
-Twórz powierzchnię interfejsu przez `unsafeWindow.GogatkiWindows.createSurface(host)`. Zwrócony element obsługuje `querySelector`, `innerHTML`, zdarzenia i `getElementById`; zachowaj `.panel`, nagłówek oraz dotychczasowe przyciski i ich selektory. Wspólna warstwa dodaje natywną oprawę, uchwyt, wyśrodkowany tytuł, X i przycisk przezroczystości. Przezroczystość działa jak w MargoLab: sześć poziomów 0–5, tylko warstwa tła, zapis globalny dla danego okna. Dotychczasowe przyciski dodatku pozostają w części z zawartością; po zwinięciu wracają do ikony. Style układu są ograniczone do tego dodatku. Dostęp do istniejącej powierzchni: `unsafeWindow.GogatkiWindows.root(host)`; nie zakładaj, że `host.shadowRoot` istnieje. Shadow DOM nadal służy elementom graficznym, np. celownikowi na mapie, oraz samemu dockowi.
-
-Bieżącą wersję wspólnej ramki uruchamia główny userscript. Starsze kopie dołączone do modułów i docku nie nadpisują nowszej wersji. Zmiana wspólnej ramki wymaga aktualizacji głównego userscriptu.
-
-Źródło wspólnej warstwy to `sources/shared/native-windows.js`. Po zmianie dodatku lub tej warstwy uruchom `python3 tools/build-native-windows.py`; skrypt dołącza ją do modułów wskazanych w katalogu, docku, narzędzi i głównego userscriptu. Istniejące generatory modułów wykonują ten krok dla swojego wyniku. Nie edytuj osadzonych kopii ręcznie. Polecenie nie zmienia oryginalnych pakietów MargoLab, identyfikatorów ani ustawień użytkownika.
-
-W nowym dodatku umieść w CSS przede wszystkim układ i wymiary. Dla kontrolek stosuj klasy gry; wspólna warstwa oznacza przyciski jako `.bck.button.small.green`, pola jako `.default`, a checkboxy jako `.checkbox-custom.c-checkbox`. Klasy `.red` i `.danger` zachowują znaczenie działań nieodwracalnych. Przycisk X ma wywoływać istniejącą akcję schowania okna, bez zmieniania włączenia automatyki.
-
 ## 1. Które pliki zmieniamy
 
 | Plik | Do czego służy | Kiedy go zmienić |
@@ -81,7 +68,7 @@ GogatkiRuntime.register({
     const host = document.createElement('div');
     host.id = HOST_ID;
     host.style.cssText = 'position:fixed;z-index:2147483000;';
-    const root = unsafeWindow.GogatkiWindows.createSurface(host);
+    const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>
       :host{all:initial;font:12px/1.3 Arial,sans-serif;color:#c7d0d9}
       *{box-sizing:border-box;font-family:Arial,sans-serif;text-shadow:none}
@@ -223,11 +210,11 @@ Dla panelu z powyższego przykładu dopisz obiekt do tablicy `specs` na początk
 {id:'gogatki-moj-dodatek', name:'Mój dodatek', control:'.gear', shadow:true, clickToOpen:true}
 ```
 
-W tym miejscu `id` oznacza **ID elementu HTML**, czyli `host.id`, a `control` jest selektorem przycisku zębatki. `shadow:true` informuje dock, że stan zwinięcia odczyta z `.panel.collapsed` we wspólnej powierzchni interfejsu; zachowana jest też zgodność ze starszymi panelami w Shadow DOM. `clickToOpen:true` powoduje użycie LPM do otwarcia zwiniętego panelu; do zwijania otwartego panelu dock wywoła `contextmenu`. Ikonę SVG skopiuje z przycisku `.gear`.
+W tym miejscu `id` oznacza **ID elementu HTML**, czyli `host.id`, a `control` jest selektorem przycisku zębatki. `shadow:true` informuje dock, że stan zwinięcia odczyta z `.panel.collapsed` wewnątrz Shadow DOM. `clickToOpen:true` powoduje użycie LPM do otwarcia zwiniętego panelu; do zwijania otwartego panelu dock wywoła `contextmenu`. Ikonę SVG skopiuje z przycisku `.gear`.
 
 Dock wykrywa dodane elementy sam. Nie ma publicznego `register()` służącego do dodawania kafelków z modułu; dopisujesz je w `specs`. Sam wpis w katalogu daje przełącznik na liście, ale nie dodaje kafelka. Dodatek bez panelu nie potrzebuje wpisu w docku.
 
-Przy własnym interfejsie zachowaj zgodność: Powierzchnię Gogatków z `.panel.collapsed` albo, dla panelu bez Shadow DOM, `host.dataset.compact = 'true'` przy zwinięciu. W funkcji pozycjonującej sprawdzaj `window.__gogatkiTileDock?.isDocked(host)`; nie nadpisuj współrzędnych zaparkowanego panelu. Zachowaj też dotychczasowe wpisy i wyjątki, np. Gift, QF oraz Strategy.
+Przy własnym interfejsie zachowaj zgodność: Shadow DOM z `.panel.collapsed` albo, dla panelu bez Shadow DOM, `host.dataset.compact = 'true'` przy zwinięciu. W funkcji pozycjonującej sprawdzaj `window.__gogatkiTileDock?.isDocked(host)`; nie nadpisuj współrzędnych zaparkowanego panelu. Zachowaj też dotychczasowe wpisy i wyjątki, np. Gift, QF oraz Strategy.
 
 ## 6. Dopisz właściwe działanie i zachowaj wspólną obsługę
 
@@ -235,7 +222,7 @@ Nie kopiuj całego innego dodatku bez zmiany ID, kluczy zapisu, selektorów i ew
 
 - SI i NI mają różne API. Sprawdzaj istnienie potrzebnych obiektów i metod. Gotowość głównego panelu nie gwarantuje gotowości każdej części gry. Jeśli obsługujesz tylko jeden interfejs, napisz to w opisie i pokaż czytelny komunikat na drugim.
 - Kod nie może uruchamiać się podwójnie. Przy podpinaniu hooków zachowuj `this`, argumenty i wynik oryginalnej funkcji; zaplanuj bezpieczne odpięcie własnych zmian. Timery i nasłuchy sprzątaj przy opuszczeniu strony. Skróty klawiszowe nie mogą reagować podczas pisania na czacie ani w polach formularzy, także wewnątrz Shadow DOM (`event.composedPath()`).
-- Pozostaw wygląd oprawy i kontrolek stylom gry oraz motywu. Korzystaj ze wspólnej powierzchni opisanej na początku poradnika; zachowuj kompaktowy układ, etykiety, fokus i pojedynczy natywny znacznik checkboxa.
+- Stosuj nieprzezroczyste tło `#171b20`, nagłówek `#252b31`, obramowanie `#668298`, akcent `#12c9bd`, tekst `#c7d0d9`, tekst pomocniczy `#b1c0cb` i Arial 12 px. Przyciski: tło `#38566c`, ramka `#6d879a`. Izoluj CSS od gry; używaj SVG, etykiet i widocznego fokusu. Checkboxy mają mieć 14 × 14 px i jeden znacznik zaznaczenia.
 - LPM na zębatce przełącza ustawienia, PPM zwija do ikony, LPM na zwiniętej ikonie przywraca panel. Ustawienia rozwijaj z zachowaniem prawego górnego rogu; współrzędne `right` i `top` w przykładzie to zapewniają, o ile panel mieści się w oknie. Koryguj pozycję przy krawędziach ekranu.
 - Wysokość zwiniętego panelu odczytuj z `.launcher` Gogatków; bez niego stosuj 28 px. Sama ikona ma taką samą szerokość i wysokość. Dock obecnie osobno ustawia własne kafelki na 28 px — nie wymuszaj zmiany jego rozmiaru na podstawie większego głównego launchera. Dodatki z nazwą lub akcją po zwinięciu mogą być szersze.
 - Zapamiętuj pozycję i stan zwinięcia. Sprawdź przeciąganie, odtworzenie zapisu oraz zmianę wielkości okna. Zwijanie nie powinno zatrzymywać działania dodatku.

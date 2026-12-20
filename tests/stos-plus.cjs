@@ -102,7 +102,7 @@ if(require.main===module)(async()=>{
                 await p.evaluate(()=>test.parse({depo:{},item:{2:{loc:'g',x:2,y:0},4:{loc:'g',x:4,y:0},7:{loc:'g',x:7,y:0}}}));
                 await p.waitForFunction(()=>test.requests.length===1&&test.qty(test.items[3])===70);
                 await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
-                await p.waitForFunction(()=>!GogatkiWindows.root(document.getElementById('gogatki-stos-plus')).querySelector('.merge').disabled);
+                await p.waitForFunction(()=>!document.getElementById('gogatki-stos-plus').shadowRoot.querySelector('.merge').disabled);
                 assert.equal(await p.evaluate(()=>test.requests.length),1,'Default exclusion covers automatic and manual merging');
                 assert.deepEqual(await p.evaluate(()=>[1,2,5,6].map(id=>test.qty(test.items[id]))),[60,20,20,50],'Excluded source and target stacks remain untouched, including matching templates with another name');
                 assert.deepEqual(await p.evaluate(()=>[7,8].map(id=>test.qty(test.items[id]))),[2,1],'Flee scrolls stay separate in automatic and manual merging');
@@ -139,7 +139,7 @@ if(require.main===module)(async()=>{
                 await p.evaluate(()=>{window.__gogatkiStosPlus.destroy();test.install();});
                 assert.equal(await f.host.locator('[data-exclusions]').inputValue(),names,'List survives a new instance');
                 await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
-                await p.waitForFunction(()=>!GogatkiWindows.root(document.getElementById('gogatki-stos-plus')).querySelector('.merge').disabled);
+                await p.waitForFunction(()=>!document.getElementById('gogatki-stos-plus').shadowRoot.querySelector('.merge').disabled);
                 assert.equal(await p.evaluate(()=>test.requests.length),1,'Multiple excluded names also cover ammunition');
                 assert.deepEqual(await p.evaluate(()=>[1,2,3,4].map(id=>test.qty(test.items[id]))),[40,30,20,30]);
                 assert.equal(await p.evaluate(()=>Object.values(test.items).filter(i=>i.tpl===30).reduce((sum,i)=>sum+test.qty(i),0)),50);
@@ -189,7 +189,7 @@ if(require.main===module)(async()=>{
                 const f=await fixture(browser,mode,{1:item(1,90),2:item(2,80),3:item(3,40),4:item(4,20,'g',{stat:'ammo=20;capacity=100;bind=1',tpl:20,name:'Strzały'}),5:item(5,30,'g',{stat:'ammo=30;capacity=100;bind=1',tpl:20,name:'Strzały'})}),p=f.page;
                 await f.open();await f.host.getByText('Automatycznie po wyjęciu z depozytu',{exact:true}).locator('input').uncheck();
                 await f.host.getByRole('button',{name:'Połącz wszystko',exact:true}).click();
-                await p.waitForFunction(()=>GogatkiWindows.root(document.getElementById('gogatki-stos-plus')).querySelector('.merge').disabled===false);
+                await p.waitForFunction(()=>document.getElementById('gogatki-stos-plus').shadowRoot.querySelector('.merge').disabled===false);
                 assert.equal(await p.evaluate(()=>test.requests.length),3,'Manual merge works with automatic mode off, including ammo');
                 assert.equal(await p.evaluate(()=>Object.values(test.items).filter(i=>i.tpl===10).reduce((n,i)=>n+test.qty(i),0)),210);
                 assert.equal(await p.evaluate(()=>Object.values(test.items).filter(i=>i.tpl===20).reduce((n,i)=>n+test.qty(i),0)),50);
@@ -241,7 +241,7 @@ if(require.main===module)(async()=>{
                 assert.equal(await tile.count(),1);assert.equal(await p.evaluate(()=>test.legacyDestroyed),1);
                 await tile.click();await f.host.getByText('Automatycznie po wyjęciu z depozytu',{exact:true}).locator('input').uncheck();
                 await p.evaluate(()=>{window.__gogatkiStosPlus.destroy();test.install();});
-                await p.waitForFunction(()=>GogatkiWindows.root(document.getElementById('gogatki-stos-plus')).querySelector('[data-option="automatic"]').checked===false);
+                await p.waitForFunction(()=>document.getElementById('gogatki-stos-plus')?.shadowRoot.querySelector('[data-option="automatic"]').checked===false);
                 await f.done();
             }
         }

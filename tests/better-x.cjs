@@ -26,7 +26,6 @@ const assert = require('node:assert/strict');
     }, sources);
     await page.addScriptTag({path:path.join(__dirname,'../gogatki/gogatki.user.js')});
     await page.waitForFunction(() => window.WildHuntStandalone && window.__gogatkiTileDock);
-    await page.waitForFunction(()=>document.getElementById('gogatek-panel')?.dataset.launcherState !== 'pending',{},{timeout:8000});
     const main = page.locator('#gogatek-panel');
     await main.locator('.launcher').evaluate(el => el.click());
     assert.equal(await main.getByRole('checkbox',{name:'Hunter+',exact:true}).isChecked(),true);

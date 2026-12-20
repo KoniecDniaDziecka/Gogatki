@@ -19,6 +19,3 @@ const __mlApiGet=undefined;
 const clearTimeout=id=>window.clearTimeout(id),clearInterval=id=>window.clearInterval(id),cancelAnimationFrame=id=>window.cancelAnimationFrame(id);
 """+source+'\n}\n'
 (root/'gogatki/modules/backpack.js').write_text(header+adapter+reference+'\n}});\n')
-
-from native_windows import integrate as integrate_native_windows
-integrate_native_windows(Path(__file__).resolve().parents[1] / 'gogatki/modules/backpack.js')
