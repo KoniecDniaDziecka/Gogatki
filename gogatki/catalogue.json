@@ -5,13 +5,13 @@
       "id": "backpack",
       "name": "Backpack",
       "description": "Sortowanie i operacje na przedmiotach w torbach (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.2&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.3&ui=ni-native5"
     },
     {
       "id": "dymek-plus",
       "name": "Dymek+",
       "description": "Ekwipunek i jego moc w dymku postaci (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/dymek-plus.js?v=1.0.0&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/dymek-plus.js?v=1.0.1&ui=ni-native5"
     },
     {
       "id": "stos-plus",
@@ -23,7 +23,7 @@
       "id": "depo-plus",
       "name": "Depo+",
       "description": "Sortowanie, zamiana i łączenie stosów w depozycie.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=2.1.1&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=2.2.0&ui=ni-native5"
     },
     {
       "id": "blogo-plus",

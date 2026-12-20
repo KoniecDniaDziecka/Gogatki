@@ -1,6 +1,6 @@
 // Gogatki owns the launcher and settings frame. The native module's controls
 // retain their listeners and persistence when moved into this Shadow DOM.
-function createDepoPlusPanel(page) {
+function createDepoPlusPanel(page,findFrame=id=>page.document.getElementById(id)) {
     const doc=page.document,KEY='depo-plus:standalone:v1';
     let saved;try{saved=GM_getValue(KEY,{});}catch{}
     const state={enabled:true,collapsed:true,right:20,top:180};
@@ -70,7 +70,7 @@ function createDepoPlusPanel(page) {
         entry=nativeEntry;originalClick=entry.onClick;
         entry.toggle.set(state.enabled);
         originalClick.call(entry);
-        const native=doc.getElementById('ml-deposit-plus-panel');
+        const native=findFrame('ml-deposit-plus-panel');
         try{
             if(!native?.querySelector('.lf-content input,.lf-content select,.lf-content textarea,.lf-content button'))throw Error('Nie udało się odczytać ustawień Depo+.');
             receiveNativeWindow(native,false);

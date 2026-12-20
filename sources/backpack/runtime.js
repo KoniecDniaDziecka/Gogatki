@@ -11,18 +11,6 @@ if (!engineSaved || typeof engineSaved !== 'object' || Array.isArray(engineSaved
 let disposed = false, entry = null, nativePanel = null, timer = null, launched = false;
 const timers = new Set(), intervals = new Set(), frames = new Set(), observers = new Set(), styles = new Set(), listeners = [], hooks = [], apiHooks = [];
 const privateGlobals = Object.create(null),ownedNodes=new Set(),nativeFrames=new Map();
-const nativeUiId=id=>typeof id==='string'&&/^(?:ml[-_]|margolab(?:[-_]|$))/i.test(id);
-function moduleOwns(node){for(let current=node;current&&current!==doc.body;current=current.parentElement)if(ownedNodes.has(current))return true;return false}
-function foreignUi(node){
- const frame=node?.closest?.('.ml-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"],[id^="margolab_"],#margolab');
- return !!frame&&!moduleOwns(frame);
-}
-function scopedQuery(selector,all=false){
- const nodes=doc.querySelectorAll(selector),allowed=[...nodes].filter(node=>!foreignUi(node));
- if(!all)return allowed[0]||null;
- if(allowed.length===nodes.length)return nodes;
- Object.defineProperty(allowed,'item',{value:index=>allowed[index]||null});return allowed;
-}
 function save() { try { GM_setValue(KEY, {...state}); } catch {} }
 function engineGet(key, fallback) { return Object.hasOwn(engineSaved,key) ? engineSaved[key] : fallback; }
 function engineSet(key, value) { engineSaved[key] = value; try { GM_setValue(ENGINE_KEY, {...engineSaved}); } catch {} }
@@ -80,59 +68,11 @@ const engineAPI=new Proxy({}, {get(target,key){
  };
  return typeof value==='function'?value.bind(owner):value;
 }});
-const documentView=new Proxy(doc,{get(target,key){
-  if(key==='addEventListener')return (...args)=>engineListen(target,...args);
-  if(key==='removeEventListener')return (...args)=>engineUnlisten(target,...args);
-  if(key==='createElement')return (...args)=>{const node=target.createElement(...args);ownedNodes.add(node);if(node.tagName==='STYLE')styles.add(node);return node};
-  if(key==='getElementById')return id=>{
-   if(!nativeUiId(id))return target.getElementById(id);
-   return ownedFrame(id,true)||[...target.querySelectorAll('#'+w.CSS.escape(id))].find(moduleOwns)||null;
-  };
-  if(key==='querySelector')return selector=>scopedQuery(selector);
-  if(key==='querySelectorAll')return selector=>scopedQuery(selector,true);
-  if(key==='defaultView')return windowView;
-  const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
-}});
-// Only this module sees these widget definitions; its launcher belongs to Gogatki.
-const widgetDefinitions=new Map(),widgetViews=new WeakMap();
-function widgetView(owner){
- if(!owner)return owner;if(widgetViews.has(owner))return widgetViews.get(owner);
- const sets=new WeakMap();
- const view=new Proxy(owner,{get(target,key){
-  if(key==='getDefaultWidgetSet')return (...args)=>{
-   const set=target.getDefaultWidgetSet(...args);if(!set||typeof set!=='object')return set;if(sets.has(set))return sets.get(set);
-   const proxy=new Proxy(set,{get(t,k,r){return widgetDefinitions.has(k)?widgetDefinitions.get(k):Reflect.get(t,k,r)},set(t,k,v){widgetDefinitions.set(k,v);return true},defineProperty(t,k,d){if('value'in d)widgetDefinitions.set(k,d.value);return true}});sets.set(set,proxy);return proxy;
-  };
-  if(key==='createOneWidget')return (...args)=>{const name=typeof args[0]==='string'?args[0]:args[0]?.keyName;if(widgetDefinitions.has(name)||/margolab|backpack|^ml[_-]/i.test(String(name)))return null;return target.createOneWidget(...args)};
-  const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
- }});widgetViews.set(owner,view);return view;
-}
-const engineView=new Proxy({}, {get(target,key){
- const owner=w.Engine;if(key==='widgetManager')return widgetView(owner?.widgetManager);
- const value=owner?.[key];return typeof value==='function'?value.bind(owner):value;
-},set(target,key,value){if(w.Engine)w.Engine[key]=value;return true}});
-const windowView=new Proxy(w,{get(target,key){
-  if(['window','self','top','parent','frames','globalThis'].includes(key))return windowView;
-  if(Object.hasOwn(privateGlobals,key))return privateGlobals[key];
-  if(key==='document')return documentView;
-  if(key==='localStorage')return storage;
-  if(key==='API')return engineAPI;
-  if(key==='_g')return engineRequest;
-  if(key==='Engine')return engineView;
-  if(key==='getEngine')return ()=>engineView;
-  if(key==='MutationObserver')return EngineObserver;
-  if(key==='setTimeout')return engineTimeout;
-  if(key==='setInterval')return engineInterval;
-  if(key==='requestAnimationFrame')return engineFrame;
-  if(key==='clearTimeout')return id=>{timers.delete(id);w.clearTimeout(id)};
-  if(key==='clearInterval')return id=>{intervals.delete(id);w.clearInterval(id)};
-  if(key==='cancelAnimationFrame')return id=>{frames.delete(id);w.cancelAnimationFrame(id)};
-  if(key==='addEventListener')return (...args)=>engineListen(target,...args);
-  if(key==='removeEventListener')return (...args)=>engineUnlisten(target,...args);
-  if(['getComputedStyle','fetch','matchMedia','mAlert','message','_t'].includes(key))return target[key]?.bind(target);
-  if(typeof key==='string'&&key.startsWith('__ml'))return undefined;
-  return Reflect.get(target,key,target);
-},set(target,key,value){privateGlobals[key]=value;return true}});
+const ui=createMargoLabUiContext({page:w,globals:privateGlobals,nodes:ownedNodes,styles,Observer:EngineObserver,
+ bindings:{localStorage:storage,API:engineAPI,_g:engineRequest,MutationObserver:EngineObserver,setTimeout:engineTimeout,setInterval:engineInterval,requestAnimationFrame:engineFrame,
+  clearTimeout:id=>{timers.delete(id);w.clearTimeout(id)},clearInterval:id=>{intervals.delete(id);w.clearInterval(id)},cancelAnimationFrame:id=>{frames.delete(id);w.cancelAnimationFrame(id)}},
+ listen:engineListen,unlisten:engineUnlisten,frameIds:['ml-backpack-panel','ml-backpack-settings'],onFrame:receiveFrame,onNode:prepareMenu});
+const windowView=ui.window,documentView=ui.document,engineView=ui.engine;
 
 const host=doc.createElement('div');host.id='gogatki-backpack';host.style.cssText='position:fixed;z-index:2147483000';
 // Native dropdowns are portalled to the game document, outside the Shadow DOM.
@@ -180,30 +120,7 @@ function status(){
  notice.hidden=!notice.textContent;
 }
 function open(){state.collapsed=false;render();save()}
-function ownedFrame(id,connectedOnly=false){let found=null;for(const node of ownedNodes)if(node.id===id&&(!connectedOnly||node.isConnected))found=node;return found}
-function suppressManager(node){
- if(!moduleOwns(node)||/^ml-backpack-(panel|settings)$/.test(node.id))return false;
- const label=node.matches('.ml-window,.c-window')?node.querySelector('.header-label .text'):null;
- const title=label?.textContent?.trim()||label?.getAttribute('name')?.trim()||'';
- const manager=/^(?:ml[-_].*(?:addons?|manager|launcher)|margolab(?:[-_]|$))/i.test(node.id)||/^MargoLab(?:\s|$)/i.test(title);
- if(!manager)return false;
- ownedNodes.add(node);
- if(!nativeFrames.has(node)){
-  const observer=new EngineObserver(()=>{if(node.style.display!=='none'||node.isConnected){node.style.display='none';node.remove()}});
-  observer.observe(node,{attributes:true,attributeFilter:['style']});nativeFrames.set(node,observer);
- }
- node.style.display='none';node.remove();return true;
-}
-function inspectUi(node,requested=true){
- if(!(node instanceof w.Element))return;
- prepareMenu(node);
- const selector='.ml-window,.c-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"]';
- for(const frame of [node,...node.querySelectorAll(selector)]){
-  if(!frame.isConnected||!moduleOwns(frame))continue;
-  if(/^ml-backpack-(panel|settings)$/.test(frame.id))receiveFrame(frame,requested);
-  else suppressManager(frame);
- }
-}
+function ownedFrame(id,connectedOnly=false){return ui.findFrame(id,connectedOnly)}
 function receiveFrame(frame,requested=false){
  if(disposed||!ownedNodes.has(frame))return;
  const configuration=frame.id==='ml-backpack-settings',content=frame.querySelector('.lf-content');
@@ -248,24 +165,19 @@ function initialize(){
  if(!configuration?.querySelector('.lf-content input'))throw Error('Nie udało się odczytać ustawień Backpack.');
  receiveFrame(configuration);receiveFrame(nativePanel);
  entry.onClick=open;
- for(const node of ownedNodes)if(node.isConnected)suppressManager(node);
- const observer=new EngineObserver(records=>{for(const record of records){
-  const owner=record.target instanceof w.Element?record.target.closest('.ml-window,.c-window'):null;if(owner)suppressManager(owner);
-  for(const node of record.addedNodes)inspectUi(node);
- }});
- observer.observe(doc.body,{childList:true,subtree:true});status();
+ ui.start();status();
 }
 function destroy(event){
  if(disposed||event?.persisted)return;
  try{if(entry?.toggle.get())runEngine(()=>entry.toggle.set(false))}catch{}
- disposed=true;w.clearInterval(timer);
+ disposed=true;ui.destroy();w.clearInterval(timer);
  for(const id of timers)w.clearTimeout(id);for(const id of intervals)w.clearInterval(id);for(const id of frames)w.cancelAnimationFrame(id);
  for(const observer of observers)observer.disconnect();
  for(const {owner,args}of apiHooks)try{owner.removeCallbackToEvent?.(...args)}catch{}
  for(const {target,type,fn,options}of listeners)target.removeEventListener(type,fn,options);
  for(const hook of hooks.reverse())if(hook.owner[hook.key]===hook.wrapper)hook.owner[hook.key]=hook.original;
  for(const style of styles)style.remove();
- for(const node of ownedNodes)if(node.isConnected)node.remove();ownedNodes.clear();nativeFrames.clear();widgetDefinitions.clear();
+ for(const node of ownedNodes)if(node.isConnected)node.remove();ownedNodes.clear();nativeFrames.clear();
  host.remove();w.removeEventListener('resize',render);w.removeEventListener('pagehide',destroy);
  if(w[INSTANCE]?.destroy===destroy)delete w[INSTANCE];
 }

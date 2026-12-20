@@ -4,28 +4,7 @@ const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const source=fs.readFileSync(path.join(__dirname,'../gogatki/modules/backpack.js'),'utf8');
 const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
-// Exercise the adapter's public window/document bindings from inside its native
-// wrapper, without inspecting or changing the embedded engine implementation.
-const uiProbe=`
-window.stats.bridge={
- aliases:[window.window===window,window.self===window,window.top===window,window.parent===window,window.globalThis===window,globalThis===window,document.defaultView===window],
- foreignLookup:document.getElementById('ml-addons-list'),foreignQuery:document.querySelector('#ml-addons-list'),
- frames:[],
- create(nested=false,delayed=false){
-  const holder=document.createElement('div');
-  if(nested)holder.innerHTML='<div class="c-window ml-window" id="ml-addons-list"><div class="header-label"><div class="text">MargoLab</div></div></div>';
-  else{holder.className='c-window ml-window';holder.id=delayed?'fixture-late-title':'ml-addons-list';holder.innerHTML='<div class="header-label"><div class="text">'+(delayed?'':'MargoLab')+'</div></div>';}
-  const frame=nested?holder.firstElementChild:holder;frame.style.display='block';document.body.append(holder);window.stats.bridge.frames.push(frame);
-  if(!delayed)frame.privateLookup=document.getElementById('ml-addons-list')===frame&&document.querySelector('#ml-addons-list')===frame;
- },
- restore(index){const frame=window.stats.bridge.frames[index];frame.style.display='block';document.body.append(frame);},
- title(index){window.stats.bridge.frames[index].querySelector('.text').textContent='MargoLab';},
- widget(){globalThis.Engine.widgetManager.getDefaultWidgetSet()['ml-addons-list']={txt:'MargoLab'};globalThis.Engine.widgetManager.createOneWidget('ml-addons-list');}
-};
-window.addEventListener('backpack-probe-window',function(){window.stats.bridge.windowThisPrivate=this===window;this.Engine.widgetManager.createOneWidget('ml-addons-list');});
-document.addEventListener('backpack-probe-document',function(){window.stats.bridge.documentThisPrivate=this===document;window.stats.bridge.eventLookup=this.getElementById('ml-addons-list');});
-setTimeout(function(){window.stats.bridge.timerThisPrivate=this===window;},0);
-`;
+const {uiProbe,verifyUiIsolation}=require('./margolab-ui-probe.cjs');
 async function fixture(browser,options={}){
  const page=await browser.newPage({viewport:{width:1000,height:800}}),errors=[],requests=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
@@ -128,25 +107,7 @@ if(require.main===module)(async()=>{
   const rect=await host.boundingBox();assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=231&&rect.y+rect.height<=501);
   await f.done();
   const isolated=await fixture(browser,{probe:true});await isolated.ready();
-  assert.deepEqual(await isolated.page.evaluate(()=>stats.bridge.aliases),[true,true,true,true,true,true,true],'All native window aliases use the private UI bindings');
-  assert.equal(await isolated.page.evaluate(()=>stats.bridge.foreignLookup===null&&stats.bridge.foreignQuery===null),true,'Shared native IDs cannot select another script’s MargoLab panel');
-  await isolated.page.evaluate(()=>{window.dispatchEvent(new Event('backpack-probe-window'));document.dispatchEvent(new Event('backpack-probe-document'));});
-  await isolated.page.waitForFunction(()=>stats.bridge.timerThisPrivate!==undefined);
-  assert.deepEqual(await isolated.page.evaluate(()=>[stats.bridge.windowThisPrivate,stats.bridge.documentThisPrivate,stats.bridge.timerThisPrivate]),[true,true,true],'Events and timers retain the private UI context');
-  assert.equal(await isolated.page.evaluate(()=>stats.bridge.eventLookup),null,'Document event callbacks cannot open foreign manager windows');
-  await isolated.page.evaluate(()=>{stats.bridge.widget();stats.bridge.create();});
-  await isolated.page.waitForFunction(()=>!stats.bridge.frames[0].isConnected);
-  await isolated.page.evaluate(()=>stats.bridge.create(true));
-  await isolated.page.waitForFunction(()=>stats.bridge.frames.every(node=>!node.isConnected));
-  assert.equal(await isolated.page.evaluate(()=>stats.bridge.frames.every(node=>node.privateLookup)),true,'Module UI queries select its own duplicate IDs');
-  await isolated.page.evaluate(()=>stats.bridge.restore(1));
-  await isolated.page.waitForFunction(()=>!stats.bridge.frames[1].isConnected);
-  await isolated.page.evaluate(()=>stats.bridge.create(false,true));
-  await isolated.page.evaluate(()=>stats.bridge.title(2));
-  await isolated.page.waitForFunction(()=>!stats.bridge.frames[2].isConnected);
-  assert.deepEqual(await isolated.page.evaluate(()=>stats.widgets),[],'Global aliases cannot register a MargoLab widget');
-  assert.deepEqual(await isolated.page.evaluate(()=>Object.keys(stats.defaultSet)),['native']);
-  assert.equal(await isolated.page.evaluate(()=>foreignManager.isConnected&&foreignManager.style.display==='none'&&foreignManager.textContent==='MargoLab innego skryptu'),true,'Foreign MargoLab windows are preserved');
+  await verifyUiIsolation(isolated.page);
   assert.equal(await isolated.host.getByRole('button',{name:'Sortuj',exact:true}).isVisible(),true);
   assert.deepEqual(await isolated.page.evaluate(()=>stats.queries),[],'UI isolation does not trigger item operations');
   await isolated.done();

@@ -2,7 +2,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const source=fs.readFileSync(path.join(__dirname,'../gogatki/modules/dymek-plus.js'),'utf8');
+const {uiProbe,verifyUiIsolation}=require('./margolab-ui-probe.cjs');
+const source=fs.readFileSync(path.join(__dirname,'../gogatki/modules/dymek-plus.js'),'utf8').replace('const __mlApiGet=undefined;','const __mlApiGet=undefined;\n'+uiProbe).replace('originalPanelClick=entry.onClick;','originalPanelClick=entry.onClick;w.stats.tipEntry=entry;w.stats.cachedTipOpen=originalPanelClick;');
 const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
 (async()=>{
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
@@ -14,12 +15,14 @@ const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
   await page.evaluate(({source,dock})=>{
    const noop=()=>{};window.unsafeWindow=window;window.saved={};window.GM_getValue=(k,d)=>saved[k]??d;window.GM_setValue=(k,v)=>saved[k]=structuredClone(v);
    window.__mlAddonList={sentinel:true,entries:{foreign:{title:'Inny dodatek'}}};window.foreignRegistry=__mlAddonList;
+   window.stats={widgets:[],defaultSet:{native:{title:'Gra'}},queries:[]};
+   window.foreignManager=document.createElement('div');foreignManager.id='ml-addons-list';foreignManager.className='ml-window';foreignManager.textContent='MargoLab innego skryptu';foreignManager.style.display='none';document.body.append(foreignManager);
    window.events=new Map();window.API={addCallbackToEvent:(name,fn)=>{if(!events.has(name))events.set(name,new Set());events.get(name).add(fn)},removeCallbackToEvent:(name,fn)=>events.get(name)?.delete(fn)};
    window._g=q=>{throw Error('Unexpected game request: '+q)};
    window.hero={id:100,nick:'Tester',lvl:150,prof:'w',x:10,y:10};window.g={item:{},npc:{},other:{},lock:{check:()=>false,add:noop,remove:noop}};
    function jq(s){const nodes=typeof s==='string'?[...document.querySelectorAll(s)]:s instanceof Element?[s]:[];const out={length:nodes.length,find:t=>jq(t),on:noop,off:noop,css:noop,attr:()=>null,is:()=>true,each:fn=>nodes.forEach((e,i)=>fn(i,e)),get:i=>nodes[i],first:()=>jq(nodes[0]),append:x=>{for(const n of nodes)n.append(x instanceof Element?x:document.createTextNode(String(x)))}};nodes.forEach((n,i)=>out[i]=n);return out}
    window.$=window.jQuery=s=>new Proxy(jq(s),{get(o,k){if(k in o)return o[k];return ()=>o}});
-   window.makeEngine=()=>({allInit:true,hero:{d:hero},map:{d:{id:1,name:'Mapa'}},apiData:{AFTER_CHARACTER_TIP_UPDATE:'tip-update'},interface:{get$interfaceLayer:()=>$('#interface-layer')},items:{fetchLocationItems:()=>[],getItemById:()=>null},communication:{parseJSON:p=>p},lock:g.lock,battle:{isBattleShow:()=>false},others:{getById:()=>null},canvasTip:{show:function(...args){window.lastShow={args,context:this};return 42},hide:function(){return 43}}});
+   window.makeEngine=()=>({widgetManager:{getDefaultWidgetSet:()=>stats.defaultSet,createOneWidget:(...args)=>stats.widgets.push(args),getWidgetsSlots:()=>({widgets:{native:[]}})},allInit:true,hero:{d:hero},map:{d:{id:1,name:'Mapa'}},apiData:{AFTER_CHARACTER_TIP_UPDATE:'tip-update'},interface:{get$interfaceLayer:()=>$('#interface-layer')},items:{fetchLocationItems:()=>[],getItemById:()=>null},communication:{parseJSON:p=>p},lock:g.lock,battle:{isBattleShow:()=>false},others:{getById:()=>null},canvasTip:{show:function(...args){window.lastShow={args,context:this};return 42},hide:function(){return 43}}});
    window.Engine=makeEngine();window.originalShow=Engine.canvasTip.show;window.originalHide=Engine.canvasTip.hide;
    window.eqFetches=[];window.fetch=async url=>{eqFetches.push(String(url));return {ok:true,status:200,json:async()=>[{id:12345,cl:1,st:1,name:'Miecz testowy',icon:'test.gif',stat:'lvl=100;rarity=legendary;enhancement_upgrade_lvl=2'}]}};
    window.other={d:{id:200,nick:'Przeciwnik',lvl:150},tipUpdate:()=>{window.currentText=renderPlayer()},createStrTip:()=>'<div class="nick">Przeciwnik</div>'};
@@ -30,11 +33,12 @@ const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
    install();
   },{source,dock});
   const host=page.locator('#gogatki-dymek-plus'),gear=host.locator('.gear');
+  page.setDefaultTimeout(6000);
   const equipment=host.locator('[data-setting=equipment]'),power=host.locator('[data-setting=power]');
   const open=async()=>{if(await host.locator('.panel').evaluate(e=>e.classList.contains('collapsed')))await gear.click()};
   await page.waitForFunction(()=>!GogatkiWindows.root(document.getElementById('gogatki-dymek-plus')).querySelector('[data-setting=equipment]').disabled);
   assert.equal(await host.locator('.panel').evaluate(e=>e.classList.contains('collapsed')),true);
-  await open();assert.equal(await host.locator('.panel').evaluate(e=>e.getBoundingClientRect().width),242);
+  await open();await verifyUiIsolation(page);assert.equal(await host.locator('.panel').evaluate(e=>e.getBoundingClientRect().width),242);
   assert.equal(await equipment.isChecked(),true);assert.equal(await power.isChecked(),true);
   assert.equal(await page.evaluate(()=>__mlAddonList===foreignRegistry&&__mlAddonList.sentinel&&!__mlAddonList.entries['player-tip']),true);
   assert.equal(await page.evaluate(()=>!!events.get('tip-update')?.size),true);
@@ -56,6 +60,16 @@ const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
   assert.equal(await page.evaluate(()=>localStorage.length),0,'Engine settings must not leak into per-world localStorage');
   await page.evaluate(()=>{const owner=Engine.canvasTip;window.result=owner.show('t_item',{id:1})});
   assert.deepEqual(await page.evaluate(()=>[result,lastShow.args,lastShow.context===Engine.canvasTip]),[42,['t_item',{id:1}],true]);
+  for(let i=0;i<4;i++){
+   await gear.dispatchEvent('contextmenu');
+   await page.evaluate(()=>stats.cachedTipOpen.call(stats.tipEntry));
+   await page.waitForFunction(()=>!document.getElementById('ml-player-tip-settings'));
+   await open();
+   assert.equal(await page.evaluate(()=>document.querySelectorAll('#ml-player-tip-settings').length),0,'Cached native settings stay outside the game document');
+   assert.equal(await host.locator('.engine-ui #ml-player-tip-settings').count(),1,'The complete settings form stays in the private engine UI');
+   assert.equal(await host.locator('.engine-ui #ml-player-tip-settings').isVisible(),false);
+   assert.equal(await equipment.isChecked(),false);assert.equal(await power.isChecked(),false);
+  }
   await page.evaluate(()=>__gogatkiDymekPlus.destroy());
   assert.equal(await host.count(),0);assert.equal(await page.evaluate(()=>Engine.canvasTip.show===originalShow&&Engine.canvasTip.hide===originalHide),true);
   assert.equal(await page.evaluate(()=>events.get('tip-update').size),0);

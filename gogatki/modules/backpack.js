@@ -135,10 +135,103 @@
 
 // GOGATKI-NATIVE-WINDOWS-END
 
-// Backpack 1.0.2 — Gogatki integration of MargoLab backpack.
+// Backpack 1.0.3 — Gogatki integration of MargoLab backpack.
 // Original local backpack 04e0662f9f3de470 is preserved unchanged.
 GogatkiRuntime.register({id:'backpack',name:'Backpack',description:'Sortowanie i operacje na przedmiotach w torbach (NI).',start(){
 'use strict';
+// UI context shared by the Gogatki adapters for unchanged local MargoLab engines.
+// Game APIs pass through; globals, widgets and MargoLab windows belong to one addon.
+function createMargoLabUiContext({page,globals=Object.create(null),nodes=new Set(),styles=new Set(),Observer=page.MutationObserver,bindings={},listen,unlisten,frameIds=[],onFrame=()=>{},onNode=()=>{}}){
+ const doc=page.document,privateIds=new Set(frameIds),widgets=new Map(),widgetViews=new WeakMap(),managerFrames=new Map();
+ let observer=null,disposed=false;
+ const nativeId=id=>typeof id==='string'&&/^(?:ml[-_]|margolab(?:[-_]|$))/i.test(id);
+ function owns(node){for(let current=node;current&&current!==doc.body;current=current.parentElement)if(nodes.has(current))return true;return false}
+ function title(node){const label=node.matches?.('.ml-window,.c-window')?node.querySelector('.header-label .text'):null;return label?.textContent?.trim()||label?.getAttribute('name')?.trim()||''}
+ function foreign(node){
+  const frame=node?.closest?.('.ml-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"],[id^="margolab_"],#margolab');
+  if(frame)return !owns(frame);
+  const window=node?.closest?.('.c-window');return !!window&&/^MargoLab\b/i.test(title(window))&&!owns(window);
+ }
+ function query(selector,all=false){
+  const found=doc.querySelectorAll(selector),allowed=[...found].filter(node=>!foreign(node));
+  if(!all)return allowed[0]||null;
+  if(allowed.length===found.length)return found;
+  Object.defineProperty(allowed,'item',{value:index=>allowed[index]||null});return allowed;
+ }
+ function findFrame(id,connectedOnly=false){let found=null;for(const node of nodes)if(node.id===id&&(!connectedOnly||node.isConnected))found=node;return found}
+ function getId(id){return findFrame(id,true)||[...doc.querySelectorAll('#'+page.CSS.escape(id))].find(owns)||null}
+ function widgetView(owner){
+  if(!owner)return owner;if(widgetViews.has(owner))return widgetViews.get(owner);
+  const sets=new WeakMap();
+  const view=new Proxy(owner,{get(target,key){
+   if(key==='getDefaultWidgetSet')return (...args)=>{
+    const set=target.getDefaultWidgetSet(...args);if(!set||typeof set!=='object')return set;if(sets.has(set))return sets.get(set);
+    const proxy=new Proxy(set,{get(t,k,r){return widgets.has(k)?widgets.get(k):Reflect.get(t,k,r)},set(t,k,v){widgets.set(k,v);return true},defineProperty(t,k,d){if('value'in d)widgets.set(k,d.value);return true}});sets.set(set,proxy);return proxy;
+   };
+   if(key==='createOneWidget')return (...args)=>{
+    const key=typeof args[0]==='string'?args[0]:args[0]?.keyName;
+    let definition=typeof args[0]==='object'?args[0]:widgets.get(key);
+    if(!definition&&key!=null)try{definition=target.getDefaultWidgetSet?.()?.[key];}catch{}
+    const label=String(definition?.txt??definition?.title??definition?.label??'').replace(/<[^>]*>/g,'');
+    if(widgets.has(key)||/margolab|backpack|player[-_]?tip|deposit[-_]?plus|^ml[_-]/i.test(String(key))||/MargoLab/i.test(label))return null;
+    return Reflect.apply(target.createOneWidget,target,args);
+   };
+   const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
+  }});widgetViews.set(owner,view);return view;
+ }
+ const engine=new Proxy({}, {get(target,key){const owner=page.Engine;if(key==='widgetManager')return widgetView(owner?.widgetManager);const value=owner?.[key];return typeof value==='function'?value.bind(owner):value},set(target,key,value){if(page.Engine)page.Engine[key]=value;return true}});
+ const documentView=new Proxy(doc,{get(target,key){
+  if(key==='addEventListener'&&listen)return (...args)=>listen(target,...args);
+  if(key==='removeEventListener'&&unlisten)return (...args)=>unlisten(target,...args);
+  if(key==='createElement'||key==='createElementNS')return (...args)=>{const node=target[key](...args);nodes.add(node);if(node.tagName==='STYLE')styles.add(node);return node};
+  if(key==='getElementById')return id=>nativeId(id)?getId(id):target.getElementById(id);
+  if(key==='querySelector')return selector=>query(selector);
+  if(key==='querySelectorAll')return selector=>query(selector,true);
+  if(key==='defaultView')return windowView;
+  const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
+ }});
+ const windowView=new Proxy(page,{get(target,key){
+  if(['window','self','top','parent','frames','globalThis','unsafeWindow'].includes(key))return windowView;
+  if(Object.hasOwn(globals,key))return globals[key];
+  if(key==='document')return documentView;
+  if(key==='Engine')return engine;
+  if(key==='getEngine')return ()=>engine;
+  if(Object.hasOwn(bindings,key))return bindings[key];
+  if(key==='addEventListener'&&listen)return (...args)=>listen(target,...args);
+  if(key==='removeEventListener'&&unlisten)return (...args)=>unlisten(target,...args);
+  if(['getComputedStyle','fetch','matchMedia','mAlert','message','_t'].includes(key))return target[key]?.bind(target);
+  if(typeof key==='string'&&key.startsWith('__ml'))return undefined;
+  return Reflect.get(target,key,target);
+ },set(target,key,value){globals[key]=value;return true}});
+ function manager(node){
+  if(!owns(node)||privateIds.has(node.id))return false;
+  if(!/^(?:ml[-_].*(?:addons?|manager|launcher)|margolab(?:[-_]|$))/i.test(node.id)&&!/^MargoLab\b/i.test(title(node)))return false;
+  nodes.add(node);
+  if(!managerFrames.has(node)){
+   const watched=new Observer(()=>{if(node.style.display!=='none'||node.isConnected){node.style.display='none';node.remove()}});
+   watched.observe(node,{attributes:true,attributeFilter:['style']});managerFrames.set(node,watched);
+  }
+  node.style.display='none';node.remove();return true;
+ }
+ function inspect(node,requested=true){
+  if(!(node instanceof page.Element))return;
+  onNode(node);
+  const selector='.ml-window,.c-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"]';
+  for(const frame of [node,...node.querySelectorAll(selector)]){
+   if(!frame.isConnected||!owns(frame))continue;
+   if(privateIds.has(frame.id)){nodes.add(frame);onFrame(frame,requested);}else manager(frame);
+  }
+ }
+ return {window:windowView,document:documentView,engine,globals,nodes,findFrame,owns,inspect,
+  start(){
+   if(observer||disposed)return;
+   for(const node of nodes)if(node.isConnected)inspect(node,false);
+   observer=new Observer(records=>{for(const record of records){const owner=record.target instanceof page.Element?record.target.closest('.ml-window,.c-window'):null;if(owner)manager(owner);for(const node of record.addedNodes)inspect(node);}});
+   observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['name']});
+  },destroy(){disposed=true;observer?.disconnect();for(const watch of managerFrames.values())watch.disconnect();managerFrames.clear();widgets.clear();}
+ };
+}
+
 // Backpack adapter. The Margolab backpack engine is embedded unchanged by the builder.
 const w = unsafeWindow, doc = w.document, INSTANCE = '__gogatkiBackpack';
 if (w.top !== w.self || w[INSTANCE]) return;
@@ -152,18 +245,6 @@ if (!engineSaved || typeof engineSaved !== 'object' || Array.isArray(engineSaved
 let disposed = false, entry = null, nativePanel = null, timer = null, launched = false;
 const timers = new Set(), intervals = new Set(), frames = new Set(), observers = new Set(), styles = new Set(), listeners = [], hooks = [], apiHooks = [];
 const privateGlobals = Object.create(null),ownedNodes=new Set(),nativeFrames=new Map();
-const nativeUiId=id=>typeof id==='string'&&/^(?:ml[-_]|margolab(?:[-_]|$))/i.test(id);
-function moduleOwns(node){for(let current=node;current&&current!==doc.body;current=current.parentElement)if(ownedNodes.has(current))return true;return false}
-function foreignUi(node){
- const frame=node?.closest?.('.ml-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"],[id^="margolab_"],#margolab');
- return !!frame&&!moduleOwns(frame);
-}
-function scopedQuery(selector,all=false){
- const nodes=doc.querySelectorAll(selector),allowed=[...nodes].filter(node=>!foreignUi(node));
- if(!all)return allowed[0]||null;
- if(allowed.length===nodes.length)return nodes;
- Object.defineProperty(allowed,'item',{value:index=>allowed[index]||null});return allowed;
-}
 function save() { try { GM_setValue(KEY, {...state}); } catch {} }
 function engineGet(key, fallback) { return Object.hasOwn(engineSaved,key) ? engineSaved[key] : fallback; }
 function engineSet(key, value) { engineSaved[key] = value; try { GM_setValue(ENGINE_KEY, {...engineSaved}); } catch {} }
@@ -221,59 +302,11 @@ const engineAPI=new Proxy({}, {get(target,key){
  };
  return typeof value==='function'?value.bind(owner):value;
 }});
-const documentView=new Proxy(doc,{get(target,key){
-  if(key==='addEventListener')return (...args)=>engineListen(target,...args);
-  if(key==='removeEventListener')return (...args)=>engineUnlisten(target,...args);
-  if(key==='createElement')return (...args)=>{const node=target.createElement(...args);ownedNodes.add(node);if(node.tagName==='STYLE')styles.add(node);return node};
-  if(key==='getElementById')return id=>{
-   if(!nativeUiId(id))return target.getElementById(id);
-   return ownedFrame(id,true)||[...target.querySelectorAll('#'+w.CSS.escape(id))].find(moduleOwns)||null;
-  };
-  if(key==='querySelector')return selector=>scopedQuery(selector);
-  if(key==='querySelectorAll')return selector=>scopedQuery(selector,true);
-  if(key==='defaultView')return windowView;
-  const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
-}});
-// Only this module sees these widget definitions; its launcher belongs to Gogatki.
-const widgetDefinitions=new Map(),widgetViews=new WeakMap();
-function widgetView(owner){
- if(!owner)return owner;if(widgetViews.has(owner))return widgetViews.get(owner);
- const sets=new WeakMap();
- const view=new Proxy(owner,{get(target,key){
-  if(key==='getDefaultWidgetSet')return (...args)=>{
-   const set=target.getDefaultWidgetSet(...args);if(!set||typeof set!=='object')return set;if(sets.has(set))return sets.get(set);
-   const proxy=new Proxy(set,{get(t,k,r){return widgetDefinitions.has(k)?widgetDefinitions.get(k):Reflect.get(t,k,r)},set(t,k,v){widgetDefinitions.set(k,v);return true},defineProperty(t,k,d){if('value'in d)widgetDefinitions.set(k,d.value);return true}});sets.set(set,proxy);return proxy;
-  };
-  if(key==='createOneWidget')return (...args)=>{const name=typeof args[0]==='string'?args[0]:args[0]?.keyName;if(widgetDefinitions.has(name)||/margolab|backpack|^ml[_-]/i.test(String(name)))return null;return target.createOneWidget(...args)};
-  const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
- }});widgetViews.set(owner,view);return view;
-}
-const engineView=new Proxy({}, {get(target,key){
- const owner=w.Engine;if(key==='widgetManager')return widgetView(owner?.widgetManager);
- const value=owner?.[key];return typeof value==='function'?value.bind(owner):value;
-},set(target,key,value){if(w.Engine)w.Engine[key]=value;return true}});
-const windowView=new Proxy(w,{get(target,key){
-  if(['window','self','top','parent','frames','globalThis'].includes(key))return windowView;
-  if(Object.hasOwn(privateGlobals,key))return privateGlobals[key];
-  if(key==='document')return documentView;
-  if(key==='localStorage')return storage;
-  if(key==='API')return engineAPI;
-  if(key==='_g')return engineRequest;
-  if(key==='Engine')return engineView;
-  if(key==='getEngine')return ()=>engineView;
-  if(key==='MutationObserver')return EngineObserver;
-  if(key==='setTimeout')return engineTimeout;
-  if(key==='setInterval')return engineInterval;
-  if(key==='requestAnimationFrame')return engineFrame;
-  if(key==='clearTimeout')return id=>{timers.delete(id);w.clearTimeout(id)};
-  if(key==='clearInterval')return id=>{intervals.delete(id);w.clearInterval(id)};
-  if(key==='cancelAnimationFrame')return id=>{frames.delete(id);w.cancelAnimationFrame(id)};
-  if(key==='addEventListener')return (...args)=>engineListen(target,...args);
-  if(key==='removeEventListener')return (...args)=>engineUnlisten(target,...args);
-  if(['getComputedStyle','fetch','matchMedia','mAlert','message','_t'].includes(key))return target[key]?.bind(target);
-  if(typeof key==='string'&&key.startsWith('__ml'))return undefined;
-  return Reflect.get(target,key,target);
-},set(target,key,value){privateGlobals[key]=value;return true}});
+const ui=createMargoLabUiContext({page:w,globals:privateGlobals,nodes:ownedNodes,styles,Observer:EngineObserver,
+ bindings:{localStorage:storage,API:engineAPI,_g:engineRequest,MutationObserver:EngineObserver,setTimeout:engineTimeout,setInterval:engineInterval,requestAnimationFrame:engineFrame,
+  clearTimeout:id=>{timers.delete(id);w.clearTimeout(id)},clearInterval:id=>{intervals.delete(id);w.clearInterval(id)},cancelAnimationFrame:id=>{frames.delete(id);w.cancelAnimationFrame(id)}},
+ listen:engineListen,unlisten:engineUnlisten,frameIds:['ml-backpack-panel','ml-backpack-settings'],onFrame:receiveFrame,onNode:prepareMenu});
+const windowView=ui.window,documentView=ui.document,engineView=ui.engine;
 
 const host=doc.createElement('div');host.id='gogatki-backpack';host.style.cssText='position:fixed;z-index:2147483000';
 // Native dropdowns are portalled to the game document, outside the Shadow DOM.
@@ -321,30 +354,7 @@ function status(){
  notice.hidden=!notice.textContent;
 }
 function open(){state.collapsed=false;render();save()}
-function ownedFrame(id,connectedOnly=false){let found=null;for(const node of ownedNodes)if(node.id===id&&(!connectedOnly||node.isConnected))found=node;return found}
-function suppressManager(node){
- if(!moduleOwns(node)||/^ml-backpack-(panel|settings)$/.test(node.id))return false;
- const label=node.matches('.ml-window,.c-window')?node.querySelector('.header-label .text'):null;
- const title=label?.textContent?.trim()||label?.getAttribute('name')?.trim()||'';
- const manager=/^(?:ml[-_].*(?:addons?|manager|launcher)|margolab(?:[-_]|$))/i.test(node.id)||/^MargoLab(?:\s|$)/i.test(title);
- if(!manager)return false;
- ownedNodes.add(node);
- if(!nativeFrames.has(node)){
-  const observer=new EngineObserver(()=>{if(node.style.display!=='none'||node.isConnected){node.style.display='none';node.remove()}});
-  observer.observe(node,{attributes:true,attributeFilter:['style']});nativeFrames.set(node,observer);
- }
- node.style.display='none';node.remove();return true;
-}
-function inspectUi(node,requested=true){
- if(!(node instanceof w.Element))return;
- prepareMenu(node);
- const selector='.ml-window,.c-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"]';
- for(const frame of [node,...node.querySelectorAll(selector)]){
-  if(!frame.isConnected||!moduleOwns(frame))continue;
-  if(/^ml-backpack-(panel|settings)$/.test(frame.id))receiveFrame(frame,requested);
-  else suppressManager(frame);
- }
-}
+function ownedFrame(id,connectedOnly=false){return ui.findFrame(id,connectedOnly)}
 function receiveFrame(frame,requested=false){
  if(disposed||!ownedNodes.has(frame))return;
  const configuration=frame.id==='ml-backpack-settings',content=frame.querySelector('.lf-content');
@@ -389,24 +399,19 @@ function initialize(){
  if(!configuration?.querySelector('.lf-content input'))throw Error('Nie udało się odczytać ustawień Backpack.');
  receiveFrame(configuration);receiveFrame(nativePanel);
  entry.onClick=open;
- for(const node of ownedNodes)if(node.isConnected)suppressManager(node);
- const observer=new EngineObserver(records=>{for(const record of records){
-  const owner=record.target instanceof w.Element?record.target.closest('.ml-window,.c-window'):null;if(owner)suppressManager(owner);
-  for(const node of record.addedNodes)inspectUi(node);
- }});
- observer.observe(doc.body,{childList:true,subtree:true});status();
+ ui.start();status();
 }
 function destroy(event){
  if(disposed||event?.persisted)return;
  try{if(entry?.toggle.get())runEngine(()=>entry.toggle.set(false))}catch{}
- disposed=true;w.clearInterval(timer);
+ disposed=true;ui.destroy();w.clearInterval(timer);
  for(const id of timers)w.clearTimeout(id);for(const id of intervals)w.clearInterval(id);for(const id of frames)w.cancelAnimationFrame(id);
  for(const observer of observers)observer.disconnect();
  for(const {owner,args}of apiHooks)try{owner.removeCallbackToEvent?.(...args)}catch{}
  for(const {target,type,fn,options}of listeners)target.removeEventListener(type,fn,options);
  for(const hook of hooks.reverse())if(hook.owner[hook.key]===hook.wrapper)hook.owner[hook.key]=hook.original;
  for(const style of styles)style.remove();
- for(const node of ownedNodes)if(node.isConnected)node.remove();ownedNodes.clear();nativeFrames.clear();widgetDefinitions.clear();
+ for(const node of ownedNodes)if(node.isConnected)node.remove();ownedNodes.clear();nativeFrames.clear();
  host.remove();w.removeEventListener('resize',render);w.removeEventListener('pagehide',destroy);
  if(w[INSTANCE]?.destroy===destroy)delete w[INSTANCE];
 }
