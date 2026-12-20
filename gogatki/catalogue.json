@@ -26,6 +26,12 @@
       "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/depo-plus.js?v=2.2.0&ui=ni-native5"
     },
     {
+      "id": "clan-depo",
+      "name": "Depo klanowe+",
+      "description": "Sortowanie otwartej zakładki depozytu klanowego (NI).",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/clan-depo.js?v=1.0.0&ui=ni-native5"
+    },
+    {
       "id": "blogo-plus",
       "name": "Błogo+",
       "description": "Przypomnienia o błogosławieństwie i błogosławienie pobliskich graczy.",
