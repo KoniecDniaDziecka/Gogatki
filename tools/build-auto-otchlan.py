@@ -58,3 +58,6 @@ if catalogue.exists():
     data['modules']=[item for item in data['modules'] if item['id']!='otchlan-plus']+[entry]
     catalogue.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
 
+
+from native_windows import integrate
+integrate(Path(__file__).resolve().parents[1] / "gogatki/modules/otchlan-plus.js")

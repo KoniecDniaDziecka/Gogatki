@@ -9,3 +9,6 @@ GogatkiRuntime.register({
     start(){
 """+runtime+'\n    }\n});\n'
 (root/'gogatki/modules/stos-plus.js').write_text(module)
+
+from native_windows import integrate
+integrate(Path(__file__).resolve().parents[1] / "gogatki/modules/stos-plus.js")

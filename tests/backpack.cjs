@@ -31,6 +31,7 @@ async function fixture(browser,options={}){
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
  await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:'<main id="interface-layer"></main>'}):r.abort());
  await page.goto('https://fixture.margonem.pl/');requests.length=0;
+ if(process.env.MARGONEM_CSS)await page.addStyleTag({content:fs.readFileSync(process.env.MARGONEM_CSS,'utf8')});
  const testSource=options.probe?source.replace('const __mlApiGet=undefined;','const __mlApiGet=undefined;\n'+uiProbe):source;
  await page.evaluate(({source,dock,options})=>{
   const noop=()=>{};window.unsafeWindow=window;window.saved={};window.GM_getValue=(k,d)=>saved[k]??d;window.GM_setValue=(k,v)=>saved[k]=structuredClone(v);
@@ -52,10 +53,10 @@ async function fixture(browser,options={}){
   window.installDock=()=>new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:d=>window.__gogatkiTileDock=d.create()},window,GM_getValue,GM_setValue);
   install();
  },{source:testSource,dock,options});
- const host=page.locator('#gogatki-backpack'),gear=host.getByRole('button',{name:'Opcje Backpack'});
+ const host=page.locator('#gogatki-backpack'),gear=host.locator('.gear');
  const open=async()=>{if(await host.locator('.panel').evaluate(e=>e.classList.contains('collapsed')))await gear.click()};
  const ready=async()=>{await host.locator('.native-settings .button').first().waitFor({state:'attached'});await open()};
- return{page,host,gear,open,ready,errors,requests,async done(){await page.evaluate(()=>window.__gogatkiBackpack?.destroy());assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await page.close()}};
+ return{page,host,gear,open,ready,errors,requests,async done(){await page.evaluate(()=>window.__gogatkiBackpack?.destroy());assert.deepEqual(errors,[]);assert.deepEqual(requests.filter(url=>!new URL(url).pathname.startsWith('/img/gui/')),[]);await page.close()}};
 }
 module.exports={fixture};
 if(require.main===module)(async()=>{
@@ -110,11 +111,11 @@ if(require.main===module)(async()=>{
   const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Backpack/});assert.equal(await tile.count(),1);
   await tile.click();assert.equal(await host.getByRole('button',{name:'Sortuj',exact:true}).isVisible(),true);await tile.click();
   await page.evaluate(()=>{const frame=stats.frames.find(f=>f.id==='ml-backpack-panel');frame.style.display='block';document.body.append(frame)});
-  await page.waitForFunction(()=>!document.getElementById('gogatki-backpack').shadowRoot.querySelector('.panel').classList.contains('collapsed'));
+  await page.waitForFunction(()=>!GogatkiWindows.root(document.getElementById('gogatki-backpack')).querySelector('.panel').classList.contains('collapsed'));
   assert.equal(await host.locator('.native-settings .menu-option').count(),4,'Cached native openings keep the complete moved controls');
   assert.equal(await page.evaluate(()=>stats.frames.filter(n=>n.isConnected).length),0);
   await page.evaluate(()=>{const frame=stats.frames.find(f=>f.id==='ml-backpack-settings');frame.style.display='block';document.body.append(frame)});
-  await page.waitForFunction(()=>document.getElementById('gogatki-backpack').shadowRoot.querySelector('.configuration').open);
+  await page.waitForFunction(()=>GogatkiWindows.root(document.getElementById('gogatki-backpack')).querySelector('.configuration').open);
   assert.equal(await host.locator('.native-configuration input[type=checkbox]').count(),8);
   await page.evaluate(()=>{window.__gogatkiTileDock?.destroy();delete window.__gogatkiTileDock;window.__gogatkiBackpack.destroy()});
   assert.equal(await page.evaluate(()=>Engine.interface.showPopupMenu===originalMenu),true);

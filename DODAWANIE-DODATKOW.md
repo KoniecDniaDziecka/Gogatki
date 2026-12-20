@@ -4,6 +4,14 @@ Poradnik dla osoby rozwijającej panel [KoniecDniaDziecka/Gogatki](https://githu
 
 Potrzebujesz konta GitHub z prawem zapisu do repozytorium (albo własnego forka i pull requesta), edytora tekstu oraz Tampermonkey do sprawdzenia działania w grze. Do lokalnych kontroli przydadzą się Node.js i Python 3. Znajomość podstaw JavaScript jest potrzebna do napisania samego dodatku.
 
+## Okna NI — wspólna ramka
+
+Na NI korzystamy z oryginalnego CSS Margonem: nagłówek 28 px, tytuł 11 px, ikony 13 px. Wspólna warstwa `sources/shared/native-windows.js` dodaje tło, sześć natywnych poziomów przezroczystości, X oraz zębatkę, jeżeli dodatek ma osobny przełącznik ustawień. X wywołuje dotychczasowe zwijanie i zachowuje automatykę. Ulepa ma już własną zgodną ramkę i nie jest ponownie opakowywana.
+
+Interfejs twórz przez `unsafeWindow.GogatkiWindows.createSurface(host)`, a do istniejącego interfejsu odwołuj się przez `unsafeWindow.GogatkiWindows.root(host)`. Zwrócona powierzchnia obsługuje selektory, zdarzenia, `innerHTML` i `getElementById`. Na SI pozostaje Shadow DOM. Nie zmieniaj identyfikatorów dodatku, kluczy zapisu ani zachowania jego przycisków. Paski i elementy graficzne, które nie są oknami ustawień, zachowują swój rozmiar i obsługę.
+
+Po zmianie źródła lub wspólnej ramki uruchom `python3 tools/build-native-windows.py`. Generatory modułów dołączają ją też do swoich wyników. Generator zachowuje bajty osadzonych pakietów referencyjnych. Przy zmianie wspólnego wyglądu aktualizuj parametr `ui` adresów w katalogu; wersję głównego userscriptu podnieś, gdy zmienia się jego osadzona kopia ramki. Funkcjonalne aktualizacje modułu nadal mają własne numery wersji.
+
 ## 1. Które pliki zmieniamy
 
 | Plik | Do czego służy | Kiedy go zmienić |

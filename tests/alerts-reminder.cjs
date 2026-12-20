@@ -188,7 +188,7 @@ async function fixture(browser,mode,options={}) {
    await p.waitForFunction(()=>test.requests.some(query=>query.endsWith('&opt=2')));
    eq(await p.evaluate(()=>[store['alerts:exhaustion:mode:fixture.margonem.pl:1'],store['alerts:exhaustion:mode:fixture.margonem.pl:2']]),[1,2],mode+' two characters keep different choices');
    await p.evaluate(()=>test.hero.id=1);
-   await p.waitForFunction(()=>document.getElementById('gogatki-alerts').shadowRoot.querySelector('[data-reminder-option="1"]').checked);
+   await p.waitForFunction(()=>GogatkiWindows.root(document.getElementById('gogatki-alerts')).querySelector('[data-reminder-option="1"]').checked);
    eq(await f.panel.locator('[data-reminder-option="2"]').isChecked(),false,mode+' switching back restores only first choice');
    const count=await p.evaluate(()=>test.requests.length);
    await f.panel.locator('[data-reminder-option="2"]').check();

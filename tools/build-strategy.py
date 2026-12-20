@@ -18,3 +18,6 @@ GogatkiRuntime.register({
   const window=unsafeWindow;
 """ + source + '\n }\n});\n'
 Path(__file__).resolve().parents[1].joinpath('gogatki/modules/strategy.js').write_text(module)
+
+from native_windows import integrate
+integrate(Path(__file__).resolve().parents[1] / "gogatki/modules/strategy.js")

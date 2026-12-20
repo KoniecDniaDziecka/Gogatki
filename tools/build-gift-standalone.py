@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 module = (root / 'gogatki/modules/gift.js').read_text()
-version = re.search(r'^// Gift ([\d.]+)', module).group(1)
+version = re.search(r'^// Gift ([\d.]+)', module, re.MULTILINE).group(1)
 url = 'https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/standalone/gift.user.js'
 header = f'''// ==UserScript==
 // @name         Gift — samodzielny (SI/NI)
@@ -151,3 +151,6 @@ if '--check' in sys.argv:
 else:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(result)
+
+from native_windows import integrate
+integrate(root / "gogatki/modules/gift.js")

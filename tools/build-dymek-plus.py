@@ -18,3 +18,6 @@ function launchReference(window,unsafeWindow,document,GM_getValue,GM_setValue,lo
 const __mlApiGet=undefined;
 """+source+'\n}\n'
 (root/'gogatki/modules/dymek-plus.js').write_text(header+adapter+reference+'\n}});\n')
+
+from native_windows import integrate
+integrate(Path(__file__).resolve().parents[1] / "gogatki/modules/dymek-plus.js")

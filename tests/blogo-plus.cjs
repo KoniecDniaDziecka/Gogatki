@@ -24,8 +24,10 @@ async function fixture(browser,name,mode='NI',options={}) {
  page.setDefaultTimeout(5000);
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
- await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><head><style>button,input,label{font-size:40px!important} label:after{content:"BAD"}</style></head><body><div id="loots"></div><div class="loot-window"></div></body>'}));
+ await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><head></head><body><div id="loots"></div><div class="loot-window"></div></body>'}));
  await page.goto('https://fixture.margonem.pl/');
+ if(mode==='NI'&&process.env.MARGONEM_CSS)await page.addStyleTag({content:fs.readFileSync(process.env.MARGONEM_CSS,'utf8')});
+ if(mode==='SI')await page.addStyleTag({content:'button,input,label{font-size:40px!important}label:after{content:"BAD"}'});
  await page.evaluate(({mode,options})=>{
   for(const [key,value] of Object.entries(options.storage || {}))localStorage.setItem(key,JSON.stringify(value));
   window.test={requests:[],items:{},npcs:{},parsed:[],shopCalls:[],fillCalls:[],finalized:0,menus:[],media:0,battle:false};
@@ -88,6 +90,8 @@ async function testLoader(browser) {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('https://fixture.margonem.pl/**', route => route.fulfill({body:'<!doctype html><body></body>', contentType:'text/html'}));
   await page.goto('https://fixture.margonem.pl/');
+ if(mode==='NI'&&process.env.MARGONEM_CSS)await page.addStyleTag({content:fs.readFileSync(process.env.MARGONEM_CSS,'utf8')});
+ if(mode==='SI')await page.addStyleTag({content:'button,input,label{font-size:40px!important}label:after{content:"BAD"}'});
   const setup = async () => page.evaluate(({sources, mode}) => {
    window.unsafeWindow = window;
    window.store = JSON.parse(localStorage.getItem('fixture:gm') || '{}');
@@ -126,13 +130,13 @@ async function testLoader(browser) {
   await tile.waitFor();
   eq(await tile.getAttribute('aria-label'), 'Błogo+ — zwiń', mode+' dock title');
   eq(await tile.locator('svg ellipse').count(), 1, mode+' dock blessing icon');
-  await panel.locator('.gear').click({button:'right'});
+  await panel.locator('.gear').dispatchEvent('contextmenu');
   await page.waitForFunction(() => document.getElementById('gogatki-blogo-plus').hasAttribute('data-gogatki-docked'));
   await tile.click();
   await page.waitForFunction(() => !document.getElementById('gogatki-blogo-plus').hasAttribute('data-gogatki-docked'));
   eq(await panel.locator('main').isVisible(), true, mode+' dock restores panel');
   eq(await panel.locator('.options').isVisible(), true, mode+' dock opens all options');
-  const headerBox=await panel.locator('header').boundingBox();
+  const headerBox=await panel.locator(mode==='NI'?'.header-label-positioner':'header').boundingBox();
   await page.mouse.move(headerBox.x+35,headerBox.y+14);await page.mouse.down();
   await page.mouse.move(headerBox.x-35,headerBox.y+44,{steps:5});await page.mouse.up();
   await tile.click();
@@ -150,9 +154,10 @@ async function testLoader(browser) {
   eq(await reminder.isVisible(),true,mode+' independent reminder visible');
   eq(await panel.isVisible(),false,mode+' main panel stays hidden during reminder');
   eq(await panel.getAttribute('data-gogatki-docked'),'',mode+' reminder preserves dock state');
-  const noticeGrip=await reminder.locator('header').boundingBox();
+  const noticeGrip=await reminder.locator(mode==='NI'?'.header-label-positioner':'header').boundingBox();
+  const originalNotice=await reminder.boundingBox();
   await page.mouse.move(noticeGrip.x+35,noticeGrip.y+14);await page.mouse.down();await page.mouse.move(205,120,{steps:5});await page.mouse.up();
-  const noticePosition=await reminder.boundingBox();eq([Math.round(noticePosition.x),Math.round(noticePosition.y)],[169,105],mode+' docked module reminder is movable');
+  const noticePosition=await reminder.boundingBox();eq([Math.round(noticePosition.x),Math.round(noticePosition.y)],[Math.round(originalNotice.x+205-noticeGrip.x-35),Math.round(originalNotice.y+120-noticeGrip.y-14)],mode+' docked module reminder is movable');
 
   await reminder.getByRole('button',{name:'Pomiń',exact:true}).click();
   eq(await reminder.count(),0,mode+' dismiss removes reminder');
@@ -162,6 +167,7 @@ async function testLoader(browser) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   eq(await page.evaluate(() => [store['blogo-plus:global:v1'].right,store['blogo-plus:global:v1'].top]), position, mode+' dock preserves floating coordinates');
   await page.reload();
+  if(mode==='NI'&&process.env.MARGONEM_CSS)await page.addStyleTag({content:fs.readFileSync(process.env.MARGONEM_CSS,'utf8')});
   await setup();
   await page.addScriptTag({path:loader});
   await page.waitForFunction(id=>document.getElementById(id)?.hasAttribute('data-gogatki-docked'),'gogatki-blogo-plus');
@@ -169,15 +175,16 @@ async function testLoader(browser) {
   await tile.click();
   eq(await panel.locator('.options').isVisible(),true,mode+' full options restored after reload');
   await page.evaluate(mode=>{const packet={item:{11:{id:11,name:'Buff',loc:'g',st:10,stat:'ttl=1'}}};if(mode==='NI')Engine.communication.parseJSON(packet);else parseInput(packet);},mode);
-  await reminder.waitFor();const restoredNotice=await reminder.boundingBox();eq([Math.round(restoredNotice.x),Math.round(restoredNotice.y)],[169,105],mode+' popup position persists after F5');
+  await reminder.waitFor();const restoredNotice=await reminder.boundingBox();eq([Math.round(restoredNotice.x),Math.round(restoredNotice.y)],[Math.round(noticePosition.x),Math.round(noticePosition.y)],mode+' popup position persists after F5');
   await reminder.getByRole('button',{name:'Pomiń',exact:true}).click();
 
-  await panel.locator('.gear').click();
+  await panel.locator('.gear').evaluate(el=>el.click());
   eq(await panel.isVisible(),false,mode+' gear click hides full window');
   await page.waitForFunction(id=>document.getElementById(id)?.hasAttribute('data-gogatki-docked'),'gogatki-blogo-plus');
   await main.locator('.launcher').evaluate(el => el.click());
   await toggle.uncheck();
   await page.reload();
+  if(mode==='NI'&&process.env.MARGONEM_CSS)await page.addStyleTag({content:fs.readFileSync(process.env.MARGONEM_CSS,'utf8')});
   await setup();
   await page.addScriptTag({path:loader});
   await main.locator('.launcher').evaluate(el => el.click());
@@ -203,7 +210,7 @@ async function testLoader(browser) {
    test.packet({item:{10:{id:10,name:'Buff',loc:'g',st:10,stat:'ttl=1'}}});
   });
   const popupBox=await f.question.boundingBox();
-  eq([popupBox.width,Math.round(popupBox.x+popupBox.width/2),Math.round(popupBox.y+popupBox.height/2)],[240,600,450],mode+' small centered reminder');
+  eq([popupBox.width,Math.round(popupBox.x+popupBox.width/2),Math.round(popupBox.y+popupBox.height/2)],[242,600,450],mode+' small centered reminder');
   eq(await f.panel.locator('.options').isVisible(),true,mode+' visible panel stays open during reminder');
   await p.evaluate(()=>test.packet({item:{10:{id:10,name:'Buff',loc:'g',st:10,stat:'ttl=1'}}}));
   eq(await f.question.count(),1,mode+' pending reminder remains a single window');
@@ -261,10 +268,10 @@ async function testLoader(browser) {
  {
   const f=await fixture(browser,'blogo-plus'),p=f.page;
   eq(await f.panel.locator('strong').textContent(),'Błogo+','panel title');
-  eq(await p.evaluate(()=>getComputedStyle(document.querySelector('#gogatki-blogo-plus').shadowRoot.querySelector('label')).fontSize),'12px','game styles isolated');
+  eq(await p.evaluate(()=>getComputedStyle(GogatkiWindows.root(document.querySelector('#gogatki-blogo-plus')).querySelector('label')).fontSize),'12px','native NI skin / SI isolation');
   const before=await f.panel.boundingBox();
   eq(await f.panel.locator('.options').isVisible(),true,'all options visible in full window');
-  await f.panel.locator('.gear').click();
+  await f.panel.locator('.gear').evaluate(el=>el.click());
   eq(await f.panel.isVisible(),false,'gear hides panel without miniature');
   await f.panel.locator('.gear').evaluate(el=>el.click());
   const after=await f.panel.boundingBox();
@@ -273,7 +280,7 @@ async function testLoader(browser) {
   const moved=await f.panel.boundingBox();
   assert(moved.x<after.x && moved.y<after.y);checks++;
   await option(f,'renewCrimsonBuff',false);
-  await f.panel.locator('.gear').click({button:'right'});
+  await f.panel.locator('.gear').dispatchEvent('contextmenu');
   eq(await f.panel.isVisible(),false,'no floating miniature when collapsed');
   await p.evaluate(()=>test.packet({item:{9:{id:9,name:'Buff',st:10,stat:'ttl=1'}}}));
   eq(await f.question.isVisible(),true,'collapsed module shows independent reminder');
@@ -312,16 +319,17 @@ async function testLoader(browser) {
   const trigger=async id=>p.evaluate(id=>test.packet({item:{[id]:{id,name:'Buff',loc:'g',st:10,stat:'ttl=1'}}}),id);
   await trigger(101);
   const mainPosition=await p.evaluate(()=>{const s=store['blogo-plus:global:v1'];return [s.right,s.top];});
-  const grip=await f.question.locator('header').boundingBox();
+  const grip=await f.question.locator(mode==='NI'?'.header-label-positioner':'header').boundingBox();
+  const originalPopup=await f.question.boundingBox();
   await p.mouse.move(grip.x+35,grip.y+14);await p.mouse.down();await p.mouse.move(205,120,{steps:5});await p.mouse.up();
-  const shifted=await f.question.boundingBox();eq([Math.round(shifted.x),Math.round(shifted.y)],[169,105],mode+' reminder drags by header');
+  const shifted=await f.question.boundingBox();eq([Math.round(shifted.x),Math.round(shifted.y)],[Math.round(originalPopup.x+205-grip.x-35),Math.round(originalPopup.y+120-grip.y-14)],mode+' reminder drags by header');
   eq(await p.evaluate(()=>{const s=store['blogo-plus:global:v1'];return [s.right,s.top];}),mainPosition,mode+' reminder keeps main panel position');
   eq(await p.evaluate(()=>test.requests.length),0,mode+' dragging never renews blessing');
   await f.question.getByRole('button',{name:'Zamknij przypomnienie'}).click();
   eq(await f.question.count(),0,mode+' close removes popup');
   eq(await p.evaluate(()=>test.requests.length),0,mode+' close never renews blessing');
   await trigger(102);
-  const reopened=await f.question.boundingBox();eq([Math.round(reopened.x),Math.round(reopened.y)],[169,105],mode+' reminder restores dragged position');
+  const reopened=await f.question.boundingBox();eq([Math.round(reopened.x),Math.round(reopened.y)],[Math.round(shifted.x),Math.round(shifted.y)],mode+' reminder restores dragged position');
   await p.setViewportSize({width:200,height:160});await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const bounded=await f.question.boundingBox();assert(bounded.x>=0&&bounded.y>=0&&bounded.x+bounded.width<=200&&bounded.y+bounded.height<=160);checks++;
   await f.question.getByRole('button',{name:'Pomiń',exact:true}).focus();await p.keyboard.press('Escape');

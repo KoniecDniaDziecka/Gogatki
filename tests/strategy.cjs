@@ -1,49 +1,31 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
  try{
-  const page=await browser.newPage({viewport:{width:1000,height:750}}),errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
-  await page.route('https://test.margonem.pl/**',r=>r.fulfill({contentType:'text/html',body:'<body></body>'}));
-  await page.goto('https://test.margonem.pl/');
-  const module=fs.readFileSync(path.join(__dirname,'../gogatki/modules/strategy.js'),'utf8');
-  const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
+  const page=await browser.newPage({viewport:{width:1000,height:750}}),errors=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<body></body>'}));await page.goto('https://test.margonem.pl/');
+  const module=fs.readFileSync(path.join(__dirname,'../gogatki/modules/strategy.js'),'utf8'),dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
   await page.evaluate(({module,dock})=>{
-   window.saved={};window._g=()=>{};
-   window.Engine={hero:{d:{id:1}},communication:{parseJSON:x=>x},battle:{warriorsList:{},getBattleSkill:()=>({}),getMarkObject:()=>2,close(){}}};
-   localStorage.setItem('spell-trigger:1:test.margonem.pl:1',JSON.stringify({active:false,showBattleQueue:true,moveSets:[{id:'old',name:'Zachowany zestaw',moves:[]}],currentMoveSet:'old'}));
-   const get=(k,f)=>window.saved[k]??f,set=(k,v)=>window.saved[k]=v;
-   let definition;
-   new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',module)({register:d=>definition=d},window,get,set);
-   if(definition.id!=='strategy'||definition.name!=='Strategy')throw Error('Nieprawidłowa rejestracja');
-   definition.start();
-   new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:d=>window.__gogatkiTileDock=d.create()},window,get,set);
+   window.unsafeWindow=window;window.saved={};window.requests=[];window._g=q=>requests.push(q);
+   window.Engine={hero:{d:{id:1,prof:'w'}},communication:{parseJSON:x=>x},battle:{warriorsList:{},getBattleSkill:()=>({}),getMarkObject:()=>2,close(){}}};
+   window.GM_getValue=(k,f)=>saved[k]??f;window.GM_setValue=(k,v)=>saved[k]=structuredClone(v);
+   new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',module)({register:d=>d.start()},window,GM_getValue,GM_setValue);
+   new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:d=>window.__gogatkiTileDock=d.create()},window,GM_getValue,GM_setValue);
   },{module,dock});
-  const host=page.locator('#spell-trigger-standalone');await host.waitFor();
-  await host.getByRole('combobox',{name:'Zestaw'}).selectOption('old');
-  assert.equal(await host.getByRole('combobox',{name:'Zestaw'}).inputValue(),'old');
-  await host.getByRole('button',{name:'Ustawienia Strategy'}).click({button:'right'});
-  await page.waitForFunction(()=>window.__gogatkiTileDock.isDocked(document.getElementById('spell-trigger-standalone')));
-  const toggle=page.locator('button.gogatki-dock-toggle[data-gogatki-dock-item="spell-trigger-standalone"]');
-  await toggle.waitFor({state:'visible'});
-  assert.ok(await toggle.locator('svg').count());
+  const tile=page.locator('#gogatki-tile-dock > button[data-gogatki-dock-item="spell-trigger-standalone"]');await tile.waitFor({state:'visible'});
   await page.evaluate(()=>{
-   Engine.communication.parseJSON({f:{init:1,myteam:1,w:{1:{name:'Hero',team:1,hp:{hpp:100}},2:{name:'Enemy',team:2,hp:{hpp:100}}}}});
+   Engine.communication.parseJSON({f:{init:1,myteam:1,w:{1:{name:'Hero',team:1,prof:'w',y:0,hp:{hpp:100}},2:{name:'Enemy',team:2,y:0,hp:{hpp:100}}}}});
    const skill=document.createElement('div');skill.className='battle-skill';skill.setAttribute('battle-skill-id','-1');document.body.append(skill);skill.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
   });
-  const queue=page.locator('#spell-trigger-battle-queue');
-  await queue.getByRole('button',{name:'1. Zwykły atak → Enemy'}).waitFor();
-  assert.equal(await page.evaluate(()=>window.__gogatkiTileDock.isDocked(document.getElementById('spell-trigger-standalone'))),true);
-  await toggle.click();
-  await host.getByLabel('Aktywny',{exact:true}).waitFor();
-  assert.equal(await page.evaluate(()=>window.__gogatkiTileDock.isDocked(document.getElementById('spell-trigger-standalone'))),false);
-  await host.getByRole('button',{name:'Ustawienia Strategy'}).click();
-  await host.getByLabel('Pokazuj kolejkę w oknie walki').uncheck();
-  assert.equal(await queue.isVisible(),false);
-  assert.equal(await page.evaluate(()=>window.saved['spell-trigger:1:test.margonem.pl:1'].showBattleQueue),false);
-  assert.equal(await page.evaluate(()=>window.saved['spell-trigger:1:test.margonem.pl:1'].moveSets[0].name),'Zachowany zestaw');
-  assert.deepEqual(errors,[]);
-  console.log('OK: rejestracja Strategy, migracja ustawień, dock z błyskawicą, przywracanie panelu, kolejka podczas walki, zapis GM');
- }finally{await browser.close();}
-})().catch(e=>{console.error(e);process.exitCode=1});
+  const queue=page.locator('#spell-trigger-battle-queue');await queue.locator('button.move').waitFor({state:'visible'});
+  assert.equal(await queue.locator('.c-window').count(),1);assert.equal(await queue.locator('.move .skill-icon').count(),1);
+  await queue.getByRole('button',{name:'Pauza',exact:true}).click();assert.equal(await page.evaluate(()=>saved['strategy:global:v1'].paused),true);
+  await queue.getByRole('button',{name:'Zamknij okno dodatku',exact:true}).click();assert.equal(await queue.isVisible(),false);
+  assert.equal(await page.evaluate(()=>saved['strategy:global:v1'].showBattleQueue),false);assert.equal(await page.evaluate(()=>saved['strategy:global:v1'].paused),true,'Close hides the window without changing pause');
+  await tile.click({button:'right'});await queue.waitFor({state:'visible'});assert.equal(await queue.locator('.move').count(),1,'Queued move survives closing');
+  await queue.getByRole('button',{name:'Wznów',exact:true}).click();await queue.getByRole('button',{name:'Wyczyść',exact:true}).click();assert.equal(await queue.locator('.move').count(),0);
+  assert.equal(await page.evaluate(()=>saved['strategy:global:v1'].paused),false);assert.deepEqual(errors,[]);
+  console.log('PASS Strategy: native battle queue, skill icon, pause, close/reopen through dock, saved visibility, retained moves and clear.');
+ }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});

@@ -15,3 +15,6 @@ GogatkiRuntime.register({
 ''' + (source / 'runtime.js').read_text() + '\n' + (source / 'buff-yourself.js').read_text() + '\ncreateAddon(config, run);\n  }\n});\n'
 (root / 'gogatki/modules').mkdir(parents=True,exist_ok=True)
 (root / 'gogatki/modules/blogo-plus.js').write_text(module)
+
+from native_windows import integrate
+integrate(Path(__file__).resolve().parents[1] / "gogatki/modules/blogo-plus.js")
