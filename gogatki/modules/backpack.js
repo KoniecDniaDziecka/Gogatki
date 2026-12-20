@@ -135,7 +135,7 @@
 
 // GOGATKI-NATIVE-WINDOWS-END
 
-// Backpack 1.0.3 — Gogatki integration of MargoLab backpack.
+// Backpack 1.0.4 — Gogatki integration of MargoLab backpack.
 // Original local backpack 04e0662f9f3de470 is preserved unchanged.
 GogatkiRuntime.register({id:'backpack',name:'Backpack',description:'Sortowanie i operacje na przedmiotach w torbach (NI).',start(){
 'use strict';
@@ -311,9 +311,16 @@ const windowView=ui.window,documentView=ui.document,engineView=ui.engine;
 const host=doc.createElement('div');host.id='gogatki-backpack';host.style.cssText='position:fixed;z-index:2147483000';
 // Native dropdowns are portalled to the game document, outside the Shadow DOM.
 const menuStyle=doc.createElement('style');
-menuStyle.textContent=`[data-gogatki-backpack-menu]{font:12px/1.35 Arial,sans-serif;color:#c7d0d9}[data-gogatki-backpack-menu] .menu-wrapper{background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden;box-shadow:0 2px 8px #0008}[data-gogatki-backpack-menu] .option{padding:5px 8px;cursor:pointer}[data-gogatki-backpack-menu] .option:hover,[data-gogatki-backpack-menu] .option.selected{background:#38566c;color:#12c9bd}`;
+menuStyle.textContent=`[data-gogatki-backpack-bag-shortcut]{display:none!important}[data-gogatki-backpack-menu]{font:12px/1.35 Arial,sans-serif;color:#c7d0d9}[data-gogatki-backpack-menu] .menu-wrapper{background:#171b20;border:1px solid #668298;border-radius:4px;overflow:hidden;box-shadow:0 2px 8px #0008}[data-gogatki-backpack-menu] .option{padding:5px 8px;cursor:pointer}[data-gogatki-backpack-menu] .option:hover,[data-gogatki-backpack-menu] .option.selected{background:#38566c;color:#12c9bd}`;
 doc.head.append(menuStyle);styles.add(menuStyle);
 function prepareMenu(node){
+ // The dock is the launcher. Keep the native button for the engine's own
+ // existence checks, but suppress only shortcuts created by this instance.
+ for(const shortcut of [node,...node.querySelectorAll('.ml-backpack-btn')]){
+  if(!shortcut.matches('.ml-backpack-btn')||!ui.owns(shortcut))continue;
+  shortcut.dataset.gogatkiBackpackBagShortcut='true';shortcut.hidden=true;shortcut.inert=true;
+  shortcut.setAttribute('aria-hidden','true');shortcut.tabIndex=-1;
+ }
  if(!ownedNodes.has(node)||!node.classList.contains('console-layer'))return;
  node.dataset.gogatkiBackpackMenu='true';node.style.zIndex='2147483001';
 }

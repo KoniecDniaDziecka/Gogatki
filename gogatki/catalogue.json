@@ -5,7 +5,7 @@
       "id": "backpack",
       "name": "Backpack",
       "description": "Sortowanie i operacje na przedmiotach w torbach (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.3&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.4&ui=ni-native5"
     },
     {
       "id": "dymek-plus",
