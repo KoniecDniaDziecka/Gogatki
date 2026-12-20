@@ -135,38 +135,10 @@
 
 // GOGATKI-NATIVE-WINDOWS-END
 
-GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u0142anie na globalny wed\u0142ug mapy i grupy",start() {
-    // Keep checkbox styling consistent in already installed Gogatki panels.
-    const gogatkiRoot = unsafeWindow.GogatkiWindows.root(document.querySelector('#gogatek-panel'));
-    if (gogatkiRoot && !gogatkiRoot.getElementById('gogatki-anty-x-checkboxes')) {
-        const checkboxStyle = document.createElement('style');
-        checkboxStyle.id = 'gogatki-anty-x-checkboxes';
-        checkboxStyle.textContent = "input[type=\"checkbox\"]{-webkit-appearance:none!important;appearance:none!important;box-sizing:border-box!important;position:relative!important;transform:none!important;filter:none!important;display:grid!important;place-content:center!important;width:14px!important;height:14px!important;min-width:14px!important;min-height:14px!important;flex:none!important;padding:0!important;margin:0!important;border:1px solid #668298!important;border-radius:3px!important;background:#252b31!important;background-image:none!important;box-shadow:none!important;cursor:pointer;font:12px Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important}\ninput[type=\"checkbox\"]:checked{border-color:#668298!important;background:#252b31!important;background-image:none!important}\ninput[type=\"checkbox\"]::before{content:none!important;display:none!important}\ninput[type=\"checkbox\"]::after{content:none!important;display:none!important}\ninput[type=\"checkbox\"]:checked::after{content:'✓'!important;display:block!important;position:static!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;transform:none!important;background:none!important;box-shadow:none!important;color:#12c9bd!important;-webkit-text-fill-color:#12c9bd!important;-webkit-text-stroke:0!important;text-shadow:none!important;font:12px/12px Arial,sans-serif!important}\ninput[type=\"checkbox\"]:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}\ninput[type=\"checkbox\"]:disabled{opacity:.45;cursor:not-allowed}\n";
-        gogatkiRoot.appendChild(checkboxStyle);
-    }
-
-    const window = unsafeWindow;
-    // Compact addons keep their own size, independently of the main launcher.
-    const tileHeight = 28;
-    const tileStyle = document.createElement('style');
-    tileStyle.textContent = ":root #wolacz-global-panel[data-compact=\"true\"]{box-sizing:border-box;height:__TILE_HEIGHT__;min-height:0}:root #wolacz-global-panel[data-compact=\"true\"] > div:first-child{box-sizing:border-box;height:100%;min-height:0;padding:0 5px!important}:root #wolacz-global-panel[data-compact=\"true\"] > div:first-child > div{box-sizing:border-box;height:100%;line-height:calc(__TILE_HEIGHT__ - 2px)!important;font-size:16px!important}:root #wolacz-global-panel{background:#171b20!important;color:#dce6ee!important;opacity:1!important;filter:none!important;mix-blend-mode:normal!important;isolation:isolate;font-family:Arial,sans-serif!important;font-weight:400!important;font-style:normal!important}\n:root #wolacz-global-panel,:root #wolacz-global-panel *{font-family:Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important;-webkit-text-fill-color:currentColor!important;letter-spacing:normal!important}\n:root #wolacz-global-panel header{background:#252b31!important}\n:root #wolacz-global-panel{color:#dce6ee!important}\n:root #wolacz-global-panel label,:root #wolacz-global-panel .slot-label{color:#c0ced8!important}\n:root #wolacz-global-panel legend,:root #wolacz-global-panel strong,:root #wolacz-global-panel header b{color:#edf3f7!important}\n:root #wolacz-global-panel small{color:#b1c0cb!important}\n:root #wolacz-global-panel input:not([type=\"checkbox\"]),:root #wolacz-global-panel select,:root #wolacz-global-panel textarea{color:#dce6ee!important}\n:root #wolacz-global-panel input::placeholder,:root #wolacz-global-panel textarea::placeholder{color:#8fa2b0!important;opacity:1}\n:root #wolacz-global-panel button{color:#dce6ee!important}\n:root #wolacz-global-panel header button:has(svg),:root #wolacz-global-panel button:has(svg){display:inline-flex;align-items:center;justify-content:center;color:#12c9bd!important}\n:root #wolacz-global-panel [aria-label^=\"Uchwyt\"]{color:#b1c0cb!important}\n:root #wolacz-global-panel button svg{display:block;max-width:100%;max-height:100%;flex-shrink:0}\n:root #standalone-fullmetal [data-status]{color:#b1c0cb!important}\n:root #standalone-fullmetal [data-usage]{color:#c0ced8!important}\n:root #e2-caller-panel .e2-ide{color:#12c9bd!important}\n\n:root #wolacz-global-panel label{font-size:12px!important;font-weight:400!important}\n:root #wolacz-global-panel legend,:root #wolacz-global-panel strong,:root #wolacz-global-panel header b{font-weight:600!important}\n:root #wolacz-global-panel input:not([type=\"checkbox\"]),:root #wolacz-global-panel select,:root #wolacz-global-panel textarea{font-size:12px!important;background:#1b242c}\n:root #e2-caller-panel,:root #wolacz-global-panel > div:first-child{background:#252b31!important}\n:root #e2-caller-panel .e2-auto{font-size:11px!important}\n\n:root #wolacz-global-panel input[type=\"checkbox\"]{-webkit-appearance:none!important;appearance:none!important;box-sizing:border-box!important;position:relative!important;transform:none!important;filter:none!important;display:grid!important;place-content:center!important;width:14px!important;height:14px!important;min-width:14px!important;min-height:14px!important;flex:none!important;padding:0!important;margin:0!important;border:1px solid #668298!important;border-radius:3px!important;background:#252b31!important;background-image:none!important;box-shadow:none!important;cursor:pointer;font:12px Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important}\n:root #wolacz-global-panel input[type=\"checkbox\"]:checked{border-color:#668298!important;background:#252b31!important;background-image:none!important}\n:root #wolacz-global-panel input[type=\"checkbox\"]::before{content:none!important;display:none!important}\n:root #wolacz-global-panel input[type=\"checkbox\"]::after{content:none!important;display:none!important}\n:root #wolacz-global-panel input[type=\"checkbox\"]:checked::after{content:'✓'!important;display:block!important;position:static!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;transform:none!important;background:none!important;box-shadow:none!important;color:#12c9bd!important;-webkit-text-fill-color:#12c9bd!important;-webkit-text-stroke:0!important;text-shadow:none!important;font:12px/12px Arial,sans-serif!important}\n:root #wolacz-global-panel input[type=\"checkbox\"]:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}\n:root #wolacz-global-panel input[type=\"checkbox\"]:disabled{opacity:.45;cursor:not-allowed}\n\n:root #wolacz-global-panel[data-compact=\"true\"]{width:__TILE_HEIGHT__;overflow:hidden}\n:root #wolacz-global-panel[data-compact=\"true\"] > div:first-child{padding:0!important}\n:root #wolacz-global-panel[data-compact=\"true\"] [aria-label=\"Uchwyt do przesuwania przycisku\"]{width:100%;height:100%;padding:0;cursor:pointer;color:#12c9bd!important}\n:root #wolacz-global-panel[data-compact=\"true\"] [aria-label=\"Uchwyt do przesuwania przycisku\"]:focus-visible{outline:2px solid #12c9bd;outline-offset:-3px}\n".replaceAll('__TILE_HEIGHT__', tileHeight + 'px');
-    tileStyle.textContent += `
-        :root div#wolacz-global-panel > div:first-child{background:#171b20!important}
-        :root div#wolacz-global-panel button{color:#12c9bd!important}
-        :root div#wolacz-global-panel button:hover:not(:disabled){background:#173838!important;border-color:#12c9bd!important}
-        :root div#wolacz-global-panel button:disabled{color:#74838d!important;opacity:1!important}
-        :root div#wolacz-global-panel button:focus-visible{outline:2px solid #12c9bd;outline-offset:2px}
-    `;
-    document.head.appendChild(tileStyle);
-    // Centre the existing panel grip without replacing its button or event handlers.
-    const panelGrip = unsafeWindow.GogatkiWindows.root(document.querySelector('#gogatek-panel'))?.querySelector('.move');
-    if (panelGrip && !panelGrip.dataset.gogatkiCentered) {
-        const width = panelGrip.getBoundingClientRect().width;
-        panelGrip.innerHTML = "<svg viewBox=\"0 0 12 18\" width=\"10\" height=\"16\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;pointer-events:none;flex-shrink:0;fill:currentColor\"><circle cx=\"4\" cy=\"4\" r=\"1\"/><circle cx=\"8\" cy=\"4\" r=\"1\"/><circle cx=\"4\" cy=\"9\" r=\"1\"/><circle cx=\"8\" cy=\"9\" r=\"1\"/><circle cx=\"4\" cy=\"14\" r=\"1\"/><circle cx=\"8\" cy=\"14\" r=\"1\"/></svg>";
-        Object.assign(panelGrip.style, {display:'flex', alignItems:'center', justifyContent:'center',
-            width:width + 'px', height:tileHeight + 'px', padding:'0', boxSizing:'border-box'});
-        panelGrip.dataset.gogatkiCentered = 'true';
-    }
+// Wołacz Kolosy 1.4.18 — native Gogatki window.
+GogatkiRuntime.register({id:'wolacz',name:'Wołacz Kolosy',description:'Wołanie na globalny według mapy i grupy',start(){
+const window = unsafeWindow;
+const tileHeight = 28;
 (() => {
     'use strict';
     const domain = window.location.hostname.toLowerCase();
@@ -213,8 +185,20 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
         display: 'flex', flexDirection: 'column', alignItems: 'stretch',
         gap: '0', width: '242px', maxWidth: '100vw', boxSizing: 'border-box', font: '12px/1.3 Arial',
         background: '#171b20', color: '#c7d0d9', border: '1px solid #668298',
-        borderRadius: '4px', boxShadow: '0 4px 16px #0006', overflow: 'hidden',
+        borderRadius: '4px', boxShadow: '0 4px 16px #0006', overflow: 'visible',
     });
+
+    const header = document.createElement('header');
+    Object.assign(header.style, {
+        display: 'flex', alignItems: 'center', height: '28px', minHeight: '28px',
+        background: '#252b31', cursor: 'move', touchAction: 'none', userSelect: 'none',
+    });
+    const title = document.createElement('strong');
+    title.textContent = 'Wołacz Kolosy';
+    Object.assign(title.style, {flex:'1', padding:'0 8px', color:'#12c9bd', fontSize:'12px'});
+    header.append(title);
+    const content = document.createElement('main');
+    content.className = 'content';
 
     const button = document.createElement('button');
     button.type = 'button';
@@ -232,7 +216,7 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
     const controls = document.createElement('div');
     Object.assign(controls.style, {
         display: 'flex', alignItems: 'center', gap: '4px',
-        padding: '4px', background: '#171b20',
+        padding: '4px', background: 'transparent',
     });
     const handle = document.createElement('div');
     handle.innerHTML = "<svg viewBox=\"0 0 12 18\" width=\"10\" height=\"16\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;pointer-events:none;flex-shrink:0;fill:currentColor\"><circle cx=\"4\" cy=\"4\" r=\"1\"/><circle cx=\"8\" cy=\"4\" r=\"1\"/><circle cx=\"4\" cy=\"9\" r=\"1\"/><circle cx=\"8\" cy=\"9\" r=\"1\"/><circle cx=\"4\" cy=\"14\" r=\"1\"/><circle cx=\"8\" cy=\"14\" r=\"1\"/></svg>";
@@ -245,8 +229,10 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
         cursor: 'grab', userSelect: 'none', touchAction: 'none',
         font: '12px/1 Arial',
     });
-    controls.append(handle, button);
-    panel.append(controls, status);
+    header.append(handle);
+    controls.append(button);
+    content.append(controls, status);
+    panel.append(header, content);
     document.body.appendChild(panel);
 
     let lastAttempt = -Infinity;
@@ -262,6 +248,20 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
         dragged = false;
         panel.dataset.compact = String(compact);
         panel.style.width = compact ? tileHeight + 'px' : '242px';
+        panel.style.height = compact ? tileHeight + 'px' : '';
+        panel.style.overflow = compact ? 'hidden' : 'visible';
+        header.style.height = compact ? '100%' : '28px';
+        header.style.minHeight = compact ? '0' : '28px';
+        content.hidden = compact;
+        title.hidden = compact;
+        if (compact) {
+            panel.style.padding = '0';
+            panel.style.background = '#171b20';
+            panel.style.border = '1px solid #668298';
+            panel.style.borderRadius = '4px';
+        } else {
+            panel.style.removeProperty('padding');
+        }
         handle.innerHTML = compact ? megaphoneIcon : gripIcon;
         handle.style.width = compact ? '100%' : '18px';
         handle.style.height = compact ? '100%' : '28px';
@@ -317,8 +317,8 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
         setPosition(left, top);
     }
 
-    handle.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || drag) return;
+    header.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag || event.target.closest('button')) return;
         dragged = false;
         event.preventDefault();
         event.stopPropagation();
@@ -327,10 +327,10 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
             id: event.pointerId, offsetX: event.clientX - rect.left,
             offsetY: event.clientY - rect.top, left: rect.left, top: rect.top,
         };
-        handle.setPointerCapture(event.pointerId);
+        header.setPointerCapture(event.pointerId);
         handle.style.cursor = 'grabbing';
     });
-    handle.addEventListener('pointermove', event => {
+    header.addEventListener('pointermove', event => {
         if (!drag || drag.id !== event.pointerId) return;
         event.preventDefault();
         event.stopPropagation();
@@ -344,13 +344,14 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
         else savePosition();
         drag = null;
         handle.style.cursor = 'grab';
-        if (handle.hasPointerCapture(event.pointerId)) {
-            handle.releasePointerCapture(event.pointerId);
+        if (header.hasPointerCapture(event.pointerId)) {
+            header.releasePointerCapture(event.pointerId);
         }
+        if (compact && !dragged && event.type === 'pointerup') expandFromIcon();
     }
-    handle.addEventListener('pointerup', finishDrag);
-    handle.addEventListener('pointercancel', finishDrag);
-    handle.addEventListener('lostpointercapture', () => {
+    header.addEventListener('pointerup', finishDrag);
+    header.addEventListener('pointercancel', finishDrag);
+    header.addEventListener('lostpointercapture', () => {
         drag = null;
         handle.style.cursor = 'grab';
     });
@@ -359,7 +360,7 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
     }
     handle.addEventListener('click', event => {
         event.stopPropagation();
-        if (compact && !dragged) expandFromIcon();
+        if (event.detail === 0 && compact && !dragged) expandFromIcon();
     });
     handle.addEventListener('keydown', event => {
         if (!compact || !['Enter', ' '].includes(event.key)) return;
@@ -449,8 +450,3 @@ GogatkiRuntime.register({id:"wolacz",name:"Wo\u0142acz Kolosy",description:"Wo\u
 })();
 
 }});
-
-
-
-
-
