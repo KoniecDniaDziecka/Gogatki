@@ -1,4 +1,4 @@
-// Ulepa 1.3.0 — native NI frame; SI keeps its existing panel.
+// Ulepa 1.3.1 — native NI frame; SI keeps its existing panel.
 GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbijanie przedmiot\u00f3w",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -543,6 +543,10 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             style.textContent = `
 #standalone-fullmetal.gogatki-ulepa-native{position:fixed;z-index:99999;max-width:95vw;isolation:isolate}
 #standalone-fullmetal .ulepa-content{color:var(--cp-text,#ddd);font:12px/1.3 Arial,sans-serif;max-height:75vh;overflow:auto}
+#standalone-fullmetal .ulepa-content,#standalone-fullmetal [data-preview]{color-scheme:dark;scrollbar-width:thin;scrollbar-color:var(--cp-line,#d1d2d385) transparent}
+#standalone-fullmetal .ulepa-content::-webkit-scrollbar,#standalone-fullmetal [data-preview]::-webkit-scrollbar{width:7px;height:7px}
+#standalone-fullmetal .ulepa-content::-webkit-scrollbar-track,#standalone-fullmetal [data-preview]::-webkit-scrollbar-track,#standalone-fullmetal .ulepa-content::-webkit-scrollbar-corner,#standalone-fullmetal [data-preview]::-webkit-scrollbar-corner{background:transparent}
+#standalone-fullmetal .ulepa-content::-webkit-scrollbar-thumb,#standalone-fullmetal [data-preview]::-webkit-scrollbar-thumb{background:var(--cp-line,#d1d2d385);border-radius:14px}
 #standalone-fullmetal .ulepa-content [hidden]{display:none!important}
 #standalone-fullmetal .ulepa-actions{display:flex;justify-content:flex-end;align-items:center;gap:4px;margin-bottom:3px}
 #standalone-fullmetal .ulepa-actions button,#standalone-fullmetal .ulepa-compact-controls button{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;background:none;color:var(--cp-cyan,#bbb);cursor:pointer;flex:none}
