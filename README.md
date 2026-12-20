@@ -1,4 +1,4 @@
-<img src="gogatki/assets/gogatki-main.png" alt="Logo Gogatki" width="44" height="44">
+<img src="gogatki/assets/gogatki-cyberpunk-g.png" alt="Gogatki — logo cyberpunk" width="96" height="96">
 
 # Gogatki
 
