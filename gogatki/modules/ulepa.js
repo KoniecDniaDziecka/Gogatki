@@ -1,4 +1,4 @@
-// Ulepa 1.3.1 — native NI frame; SI keeps its existing panel.
+// Ulepa 1.3.2 — native NI frame; SI keeps its existing panel.
 GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbijanie przedmiot\u00f3w",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -498,16 +498,18 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             inner.append(...main.childNodes); main.append(inner);
             const actions = document.createElement('div');
             actions.className = 'ulepa-actions';
-            actions.append(...oldHeader.querySelectorAll('button')); inner.prepend(actions);
+            const compactControl = oldHeader.querySelector('[data-min]');
+            actions.append(...oldHeader.querySelectorAll('[data-scan],[data-run]')); inner.prepend(actions);
             oldHeader.replaceWith(header);
             const tools = document.createElement('div');
             tools.className = 'transparent-window-buttons-menu';
-            tools.innerHTML = '<div class="increase-opacity" role="button" tabindex="0" aria-label="Zmień przezroczystość"></div><div class="collapse" role="button" tabindex="0" aria-label="Zwiń do docku" title="Zwiń do docku"></div>';
+            tools.innerHTML = '<div class="increase-opacity" role="button" tabindex="0" aria-label="Zmień przezroczystość"></div><div class="manage-configuration-button settings-button" role="button" tabindex="0" aria-label="Ustawienia Ulepy" title="Pokaż ustawienia"></div>';
             const corner = document.createElement('div');
             corner.className = 'close-button-corner-decor';
             corner.innerHTML = '<button type="button" class="close-button" aria-label="Zamknij okno Ulepy" title="Zwiń do docku"><div class="ie-icon ie-icon-close"></div></button>';
             const art = document.createElement('div'); art.className = 'border-image'; art.setAttribute('aria-hidden', 'true');
             const compact = document.createElement('div'); compact.className = 'ulepa-compact-controls';
+            compact.append(compactControl);
             panel.append(corner, art, tools, compact);
             const opacityKey = 'gogatki:ulepa:opacity:v1';
             let level = 3;
@@ -532,10 +534,11 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
                 try { if (typeof GM_setValue === 'function') GM_setValue(opacityKey, level); else localStorage.setItem(opacityKey, String(level)); } catch {}
             });
             const minimize = () => panel.querySelector('[data-min]').dispatchEvent(new window.MouseEvent('contextmenu', {bubbles:true, cancelable:true}));
-            activate(tools.querySelector('.collapse'), minimize);
+            const settings = tools.querySelector('.manage-configuration-button');
+            activate(settings, () => panel.querySelector('[data-min]').click());
             corner.querySelector('button').onclick = minimize;
             updateOpacity();
-            nativeControls = {actions, compact};
+            nativeControls = {settings, compact};
         } else document.head.appendChild(tileStyle);
         const style = document.createElement('style');
         if (nativeWindow) {
@@ -666,7 +669,9 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             if (nativeControls) {
                 panel.classList.toggle('border-window', !config.compact);
                 panel.classList.toggle('transparent', !config.compact);
-                const target = config.compact ? nativeControls.compact : nativeControls.actions;
+                const target = nativeControls.compact;
+                nativeControls.settings.setAttribute('aria-expanded', String(ui.settings.open));
+                nativeControls.settings.title = ui.settings.open ? 'Schowaj ustawienia' : 'Pokaż ustawienia';
                 if (ui.min.parentNode !== target) target.append(ui.min);
             }
             panel.querySelector('main').hidden = !!config.compact;
