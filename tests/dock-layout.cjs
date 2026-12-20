@@ -73,8 +73,21 @@ async function dragTo(page, grip, x, y) {
             assert.equal(icon.width, 18); assert.equal(icon.height, 18);
         }
         const handle = await grip.boundingBox();
-        assert.equal(handle.x + handle.width / 2, box.x + box.width / 2, 'Tab centered above the shell');
-        assert.ok(handle.y < box.y);
+        assert.equal(handle.x, box.x + 5, 'Original grip inside the leading edge');
+        assert.equal(handle.y, box.y + 5);
+        assert.equal(handle.width, 18); assert.equal(handle.height, 28);
+        const appearance = await host.locator('.bar').evaluate(node => {
+            const style = getComputedStyle(node);
+            return {background:style.backgroundColor, radius:style.borderRadius};
+        });
+        assert.equal(appearance.background, 'rgba(23, 27, 32, 0.82)', 'Only the background is translucent');
+        assert.equal(appearance.radius, '4px', 'Original rectangular shape');
+        for (const tile of await tiles.all()) {
+            assert.equal(await tile.locator('svg').evaluate(node => getComputedStyle(node).color), 'rgb(18, 201, 189)');
+            assert.equal(await tile.evaluate(node => getComputedStyle(node).opacity), '1', 'Icons remain opaque');
+        }
+        await tiles.first().hover();
+        assert.equal(await tiles.first().locator('svg').evaluate(node => getComputedStyle(node).color), 'rgb(18, 201, 189)', 'Hover keeps turquoise');
         const first = await tiles.nth(0).boundingBox(), second = await tiles.nth(1).boundingBox();
         assert.equal(second.x - first.x - first.width, 4, 'Original spacing');
         if (process.env.DOCK_SCREENSHOT) {
@@ -84,17 +97,27 @@ async function dragTo(page, grip, x, y) {
         await page.waitForFunction(() => document.querySelector('.gogatki-dock-toggle').getAttribute('aria-expanded') === 'true');
         await tiles.first().click();
         await page.waitForFunction(() => document.querySelector('.gogatki-dock-toggle').getAttribute('aria-expanded') === 'false');
+        const anchorBeforeCollapse = await grip.boundingBox();
         await grip.dblclick();
         assert.equal(await host.getAttribute('data-collapsed'), 'true');
         const compact = await host.boundingBox();
         assert.equal(compact.width, 38); assert.equal(compact.height, 38);
+        const collapsedGrip = await grip.boundingBox();
+        assert.equal(collapsedGrip.x + collapsedGrip.width / 2, anchorBeforeCollapse.x + anchorBeforeCollapse.width / 2);
+        assert.equal(collapsedGrip.y + collapsedGrip.height / 2, anchorBeforeCollapse.y + anchorBeforeCollapse.height / 2);
         await grip.click();
         assert.equal(await host.getAttribute('data-collapsed'), 'false');
         await dragTo(page, grip, 500, 300);
+        const anchorBeforeRotation = await grip.boundingBox();
         await grip.click({button:'right'});
         assert.equal(await host.getAttribute('data-orientation'), 'vertical');
         const vertical = await host.boundingBox();
         assert.equal(vertical.width, 38); assert.equal(vertical.height, 284);
+        const verticalGrip = await grip.boundingBox();
+        assert.equal(verticalGrip.x, vertical.x + 5); assert.equal(verticalGrip.y, vertical.y + 5);
+        assert.equal(verticalGrip.width, 28); assert.equal(verticalGrip.height, 18);
+        assert.equal(verticalGrip.x + verticalGrip.width / 2, anchorBeforeRotation.x + anchorBeforeRotation.width / 2);
+        assert.equal(verticalGrip.y + verticalGrip.height / 2, anchorBeforeRotation.y + anchorBeforeRotation.height / 2);
         for (const [x,y] of [[0,0],[1000,0],[1000,600],[0,600]]) await dragTo(page, grip, x, y);
         await grip.click({button:'right'});
         for (const [x,y] of [[0,0],[1000,0],[1000,600],[0,600]]) await dragTo(page, grip, x, y);
@@ -129,6 +152,6 @@ async function dragTo(page, grip, x, y) {
         assert.equal(await host.count(), 0);
         assert.equal(await page.locator('#gogatki-stos-plus[data-gogatki-docked]').count(), 0);
         assert.deepEqual(errors, []);
-        console.log('PASS dock: unchanged dimensions, centered tab, style isolation, toggles, collapse, both layouts, edge dragging, small viewport, enlarged Gift, cleanup');
+        console.log('PASS dock: original grip and shape, turquoise opaque icons, translucent background, dimensions, toggles, collapse, both layouts, edge dragging, small viewport, enlarged Gift, cleanup');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
