@@ -2,7 +2,7 @@
 (() => {
  'use strict';
  const w=unsafeWindow,doc=w.document;
- if(w.GogatkiWindows?.version>=3)return;
+ if(w.GogatkiWindows?.version>=4)return;
  const surfaces=new WeakMap(),styled=new WeakMap(),frames=new WeakMap();let serial=0;
  const legacy={
   'standalone-fullmetal':{control:'[data-min]',event:'contextmenu'},
@@ -26,6 +26,9 @@
       part=part.trim();if(part.includes(hostSelector))return part;if(part.includes(':host'))return part.replace(/:host\(([^)]+)\)/g,hostSelector+'$1').replaceAll(':host',hostSelector);
       return surfaceSelector+' '+part;
      }).join(',');
+     // Addon rules never style the native header or its controls.
+     const exclusion=':not([data-gogatki-native-chrome], [data-gogatki-native-chrome] *)';
+     selected=selected.split(/,(?![^()]*\))/).map(part=>part.includes('data-gogatki-native-chrome')?part:part.replace(/(::[\w-]+(?:\([^)]*\))?)?$/,exclusion+'$1')).join(',');
      let geometry='',appearance='';
      for(const property of rule.style){
       const value=rule.style.getPropertyValue(property),priority=rule.style.getPropertyPriority(property);
@@ -96,7 +99,7 @@
   const compact=isCompact(host,panel);
   for(const name of ['c-window','border-window','transparent','ml-window','ui-draggable'])panel.classList.toggle(name,!compact);
   addClasses(panel,'gogatki-native-window');
-  header.classList.toggle('header-label-positioner',!compact);addClasses(header,'gogatki-native-header');
+  for(const name of ['header-label-positioner','gogatki-native-header'])if(header.classList.contains(name))header.classList.remove(name);addClasses(header,'gogatki-source-header');
   let state=frames.get(panel);
   if(!state){
    // Reuse live controls when upgrading an already loaded userscript.
@@ -104,32 +107,36 @@
    for(const node of panel.querySelectorAll(':scope > .border-image,:scope > .c-window__bottom-bar'))node.remove();
    let button=header.querySelector('.close-button,.close,[data-close],[aria-label="Zamknij"]');
    const oldCorner=header.querySelector('.gogatki-native-close');if(oldCorner){if(button)oldCorner.before(button);oldCorner.remove()}
-   const sources=[...header.querySelectorAll('button')].filter(node=>node!==button);
+   const sources=[...header.querySelectorAll('button,label:has(input),input,select')].filter(node=>node!==button&&(!node.closest('label')||node.tagName==='LABEL'));
+   const chrome=doc.createElement('div');chrome.className='header-label-positioner gogatki-native-header';chrome.dataset.gogatkiNativeChrome='';header.prepend(chrome);
    const title=header.querySelector('strong,b,h2,.title,.name,[id*="title"],[data-name]');
-   if(title){const label=doc.createElement('div');label.className='header-label gogatki-native-title';const left=doc.createElement('div'),right=doc.createElement('div');left.className='left-decor';right.className='right-decor';title.before(label);label.append(left,right,title);addClasses(title,'text');title.setAttribute('name',title.textContent.trim())}
+   let caption=null;if(title){addClasses(title,'gogatki-native-source-title');const label=doc.createElement('div');label.className='header-label gogatki-native-title';const left=doc.createElement('div'),right=doc.createElement('div');left.className='left-decor';right.className='right-decor';caption=doc.createElement('div');caption.className='text';caption.textContent=title.textContent;caption.setAttribute('name',title.textContent.trim());label.append(left,right,caption);chrome.append(label)}
    if(!button){button=doc.createElement('button');button.type='button';button.setAttribute('aria-label','Zamknij okno dodatku');button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();close(host,panel,header)})}
    addClasses(button,'close-button');button.innerHTML='<div class="ie-icon ie-icon-close"></div>';
    for(const type of ['pointerdown','mousedown'])button.addEventListener(type,event=>event.stopPropagation());
-   const corner=doc.createElement('div');corner.className='close-button-corner-decor gogatki-native-close';header.append(corner);corner.append(button);
-   const tools=doc.createElement('div');tools.className='transparent-window-buttons-menu gogatki-native-tools';
+   const corner=doc.createElement('div');corner.className='close-button-corner-decor gogatki-native-close';chrome.append(corner);corner.append(button);
+   const tools=doc.createElement('div');tools.className='transparent-window-buttons-menu gogatki-native-tools';tools.dataset.gogatkiNativeChrome='';
    const opacity=doc.createElement('div');opacity.className='increase-opacity';opacity.setAttribute('role','button');opacity.tabIndex=0;
    const drag=doc.createElement('div');drag.className='draggable-window-element ui-draggable-handle';drag.title='Przeciągnij, aby przesunąć okno';drag.setAttribute('aria-label','Przesuń okno');
-   tools.append(opacity);panel.append(tools);header.prepend(drag);
+   tools.append(opacity);panel.append(tools);chrome.prepend(drag);
    const controls=doc.createElement('div');controls.className='window-controlls gogatki-window-controls';
    for(const source of sources)addClasses(source,'gogatki-native-source-control');
    const level=Number.isInteger(opacityValues[host.id])&&opacityValues[host.id]>=0&&opacityValues[host.id]<=5?opacityValues[host.id]:5;
-   state={level,opacity,controls,sources,body:null,content:null};frames.set(panel,state);
+   state={level,opacity,controls,sources,header,chrome,title,caption,body:null,content:null};frames.set(panel,state);
    const change=event=>{event.preventDefault();event.stopPropagation();setOpacity(host,panel,state,(state.level+1)%6,true)};
    opacity.addEventListener('click',change);opacity.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' ')change(event)});
    for(const type of ['pointerdown','mousedown','contextmenu','dblclick'])opacity.addEventListener(type,event=>{event.stopPropagation();if(type==='contextmenu'||type==='dblclick')event.preventDefault()});
-   const art=doc.createElement('div');art.className='border-image';art.setAttribute('aria-hidden','true');panel.append(art);
-   const bottom=doc.createElement('div');bottom.className='c-window__bottom-bar';bottom.setAttribute('aria-hidden','true');bottom.innerHTML='<div class="interface-element-bottom-bar-background-stretch"></div>';panel.append(bottom);
+   if(host.id==='gogatek-panel'){const version=header.querySelector('.version');if(version)panel.querySelector(':scope > footer')?.prepend(version)}
+   const art=doc.createElement('div');art.className='border-image';art.dataset.gogatkiNativeChrome='';art.setAttribute('aria-hidden','true');panel.append(art);
+   const bottom=doc.createElement('div');bottom.className='c-window__bottom-bar';bottom.dataset.gogatkiNativeChrome='';bottom.setAttribute('aria-hidden','true');bottom.innerHTML='<div class="interface-element-bottom-bar-background-stretch"></div>';panel.append(bottom);
   }
+  if(state.caption&&state.caption.textContent!==state.title.textContent){state.caption.textContent=state.title.textContent;state.caption.setAttribute('name',state.title.textContent.trim())}
   const body=contentFor(panel,state);
-  if(compact){for(const source of state.sources)if(source.parentNode!==header)header.insertBefore(source,header.querySelector('.gogatki-native-close'));state.controls.remove()}
+  if(compact){for(const source of state.sources)if(source.parentNode!==header)header.append(source);state.controls.remove()}
   else if(state.sources.length&&body){const target=body.hidden?state.content.querySelector('.inner-content'):body;if(state.controls.parentNode!==target)target.prepend(state.controls);for(const source of state.sources)if(source.parentNode!==state.controls)state.controls.append(source)}
   setOpacity(host,panel,state,state.level);
   for(const node of panel.querySelectorAll('button,[role="button"],input,textarea,select')){
+   if(node.closest('[data-gogatki-native-chrome]')){for(const name of ['bck','button','small','green'])if(node.classList.contains(name))node.classList.remove(name);continue}
    if(node.matches('input[type="checkbox"]')){const parent=node.closest('label,.checkbox-custom');if(parent)addClasses(parent,'checkbox-custom','c-checkbox')}
    else if(node.matches('input:not([type="button"]),textarea,select'))addClasses(node,'default');
    else if(!header.contains(node)&&!node.classList.contains('item-slot'))addClasses(node,'bck','button','small',...(node.matches('.red,.danger')?[]:['green']));
@@ -181,11 +188,15 @@
  [id="wolacz-global-panel"][data-compact="true"] > .gogatki-legacy-header{display:none!important}
  [data-gogatki-surface] > .gogatki-native-window{position:relative}
  .gogatki-native-header{position:relative;z-index:2;box-sizing:border-box;flex-shrink:0}
+ .gogatki-native-window.c-window > .gogatki-source-header{display:block!important;position:relative!important;height:auto!important;min-height:0!important;max-height:none!important;padding:0!important;margin:0!important;border:0!important;background:none!important}
+ .gogatki-native-window.c-window > .gogatki-source-header > :not(.gogatki-native-header){display:none!important}
  .gogatki-native-content{position:relative;z-index:1;padding:0!important}
  .gogatki-native-content > .inner-content{position:relative}
- .gogatki-native-header > .header-label{pointer-events:none;position:absolute;inset:0 24px 0 44px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+ @layer gogatki-native-fallback {
+ .gogatki-native-header > .header-label{pointer-events:none;position:absolute;inset:0 44px;display:flex;align-items:center;justify-content:center;overflow:hidden}
  .gogatki-native-header > .header-label .text{position:static;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;margin:0;padding:0;pointer-events:none}
  .gogatki-native-header > .header-label :is([role="button"],[tabindex],a){pointer-events:auto}
+ }
  .gogatki-native-header > .icon{display:none}
  .gogatki-native-tools{position:absolute!important;left:2px!important;top:2px!important;right:auto!important;bottom:auto!important;z-index:3;display:flex!important;align-items:center;padding:0!important;margin:0!important}
  .gogatki-native-tools > .increase-opacity{display:block!important;visibility:visible!important;pointer-events:auto!important;opacity:1!important;position:relative!important;inset:auto!important;box-sizing:border-box!important;width:18px!important;height:18px!important;flex:none;cursor:pointer}
@@ -194,21 +205,21 @@
  .gogatki-native-header .gogatki-native-close{position:absolute;right:2px;top:50%;transform:translateY(-50%);z-index:3;display:flex;align-items:center;justify-content:center;width:20px;height:20px}
  .gogatki-native-close > .close-button{display:grid;place-items:center;flex:none;box-sizing:border-box!important;width:20px!important;height:20px!important;min-width:0!important;min-height:0!important;max-width:20px!important;max-height:20px!important;padding:0!important;margin:0!important;border:0;background-color:transparent;cursor:pointer}
  .gogatki-window-controls{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:0 0 5px}
- .gogatki-window-controls .gogatki-native-source-control{flex:none;max-width:28px;max-height:28px}
+ .gogatki-window-controls button.gogatki-native-source-control{flex:none;max-width:28px;max-height:28px}
  .gogatki-native-window > .border-image{position:absolute;inset:0;display:block;width:auto;height:auto;pointer-events:none;z-index:0}
  .gogatki-native-window > .c-window__bottom-bar{pointer-events:none;z-index:0}
  [id="gogatki-gift-claim"] .lf-content{font-size:12px;line-height:1.4}
  [id="gogatki-gift-claim"] .lf-content :is(p,button){font-size:inherit;line-height:inherit}
  .gogatki-native-window.collapsed .gogatki-native-title,[data-compact="true"] .gogatki-native-title{display:contents!important}
  .gogatki-native-window.collapsed .gogatki-native-title > :is(.left-decor,.right-decor),[data-compact="true"] .gogatki-native-title > :is(.left-decor,.right-decor),
- .gogatki-native-window.collapsed :is(.gogatki-native-close,.gogatki-native-tools,.gogatki-native-content,.draggable-window-element),.gogatki-native-window.collapsed > .border-image,.gogatki-native-window.collapsed > .c-window__bottom-bar,
- [data-compact="true"] :is(.gogatki-native-close,.gogatki-native-tools,.gogatki-native-content,.draggable-window-element),[data-compact="true"] > .border-image,[data-compact="true"] > .c-window__bottom-bar{display:none!important}
+ .gogatki-native-window.collapsed :is(.gogatki-native-header,.gogatki-native-close,.gogatki-native-tools,.gogatki-native-content,.draggable-window-element),.gogatki-native-window.collapsed > .border-image,.gogatki-native-window.collapsed > .c-window__bottom-bar,
+ [data-compact="true"] :is(.gogatki-native-header,.gogatki-native-close,.gogatki-native-tools,.gogatki-native-content,.draggable-window-element),[data-compact="true"] > .border-image,[data-compact="true"] > .c-window__bottom-bar{display:none!important}
  .gogatki-native-window [hidden]{display:none!important}
  `;
  function install(){(doc.head||doc.documentElement).append(fallback);scanLegacy();let pending=false;const observer=new w.MutationObserver(records=>{
   if(pending||!records.some(r=>r.type==='attributes'||r.target.nodeName==='STYLE'||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.tagName==='STYLE'||n.matches?.(selector)||n.querySelector?.(selector)))))return;
   pending=true;w.queueMicrotask(()=>{pending=false;scanLegacy()});
  });observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-compact']});w.addEventListener('pagehide',()=>observer.disconnect(),{once:true})}
- w.GogatkiWindows=Object.freeze({version:3,createSurface,root,hasFocus:host=>!!host&&(doc.activeElement===host||host.contains(doc.activeElement))});
+ w.GogatkiWindows=Object.freeze({version:4,createSurface,root,hasFocus:host=>!!host&&(doc.activeElement===host||host.contains(doc.activeElement))});
  if(doc.documentElement)install();else doc.addEventListener('DOMContentLoaded',install,{once:true});
 })();

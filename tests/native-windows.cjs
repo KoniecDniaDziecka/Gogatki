@@ -13,7 +13,7 @@ const theme=JSON.parse(themeSource.match(/const theme = (\{[^\n]+\});/)[1]);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(5000);
   await page.setContent(`<style>
    body{margin:0;background:repeating-linear-gradient(45deg,#786625 0 2px,#332c18 2px 12px)}p{font-size:16px}.c-window{background:rgb(24,24,24);border:1px solid #888;border-radius:4px;color:#ddd;font:12px Arial}
-   .c-window .header-label-positioner{background:#242424}.c-window .header-label .text{color:rgb(228,222,193);font:11px Arial}.c-window .header-label-positioner{height:24px}
+   .c-window .header-label-positioner{background:#242424}.c-window .header-label .text{color:rgb(228,222,193);font:11px Arial}.c-window div.header-label-positioner{height:24px}.c-window div.header-label > div.text{display:block;text-align:center}
    .c-window .bck.button{background:rgb(44,59,25);color:#e4dec1;border:1px solid #91a16b}
    .c-window .ie-icon-close:before{content:'×'}.c-window input[type=checkbox]{appearance:auto;accent-color:#6e9b2b}
    .border-window > .border-image{opacity:.6}.border-window[data-opacity-lvl="5"] > .border-image{opacity:1}
@@ -34,10 +34,15 @@ const theme=JSON.parse(themeSource.match(/const theme = (\{[^\n]+\});/)[1]);
     view.querySelector('input')?.addEventListener('change',()=>changes++);windows.push(host);
    }
   },{helper,claimTemplate});
-  assert.equal(await page.evaluate(()=>GogatkiWindows.version),3);
+  assert.equal(await page.evaluate(()=>GogatkiWindows.version),4);
   assert.equal(await page.locator('style[data-gogatki-native-base]').count(),1,'Upgrade replaces the old base stylesheet');
   assert.equal(await page.locator('.c-window').count(),19);
   const first=page.locator('#gogatki-backpack');
+  assert.equal(await first.locator('.header-label-positioner').evaluate(e=>e.tagName),'DIV','Native game header selectors match the actual DIV');
+  assert.equal(await first.locator('.header-label > .text').evaluate(e=>e.tagName),'DIV','Native title has the game DOM structure');
+  assert.equal(await first.locator('.increase-opacity').evaluate(e=>e.matches('.bck,.button,.small,.green')),false,'Opacity icon never receives the generic button artwork');
+  assert.equal(await first.locator('header').evaluate(e=>e.getBoundingClientRect().height),24,'Old addon header height does not enlarge the native header');
+  assert.equal(await first.locator('.panel').evaluate(e=>{const panel=e.getBoundingClientRect(),title=e.querySelector('.header-label').getBoundingClientRect();return Math.abs(title.x+title.width/2-panel.x-panel.width/2)<1}),true,'Title is centered on the window, independently of source controls');
   assert.equal(await first.evaluate(e=>e.shadowRoot===null&&!!e.__gogatkiSurface),true,'Game styles can reach the real addon DOM');
   assert.equal(await first.locator('.panel').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(24, 24, 24)','Native skin overrides old inline palette');
   assert.equal(await first.locator('.action').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(44, 59, 25)');
@@ -81,6 +86,7 @@ const theme=JSON.parse(themeSource.match(/const theme = (\{[^\n]+\});/)[1]);
   },{helper,claimTemplate,saved});
   assert.equal(await restored.locator('section').getAttribute('data-opacity-lvl'),'1','Another session restores the saved level');await restored.close();
   for(let i=0;i<4;i++)await opacity.click();
+  await page.locator('#game-button').focus();
   await gift.screenshot({path:path.join(root,'gift-native-fixed.png')});
   await page.screenshot({path:path.join(root,'native-windows-themed.png'),fullPage:true});
   await page.evaluate(()=>delete document.documentElement.dataset.cyberpunkNi);
