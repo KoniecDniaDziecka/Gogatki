@@ -1,3 +1,4 @@
+// Ulepa 1.3.0 — native NI frame; SI keeps its existing panel.
 GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbijanie przedmiot\u00f3w",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -13,7 +14,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
     const tileHeight = 28;
     const tileStyle = document.createElement('style');
     tileStyle.textContent = ":root #standalone-fullmetal[data-compact=\"true\"]{box-sizing:border-box;width:__TILE_HEIGHT__!important;height:__TILE_HEIGHT__!important;min-height:0}:root #standalone-fullmetal[data-compact=\"true\"] header{box-sizing:border-box;height:calc(__TILE_HEIGHT__ - 2px);padding:0;min-height:0}:root #standalone-fullmetal[data-compact=\"true\"] header button{box-sizing:border-box;width:calc(__TILE_HEIGHT__ - 2px);height:calc(__TILE_HEIGHT__ - 2px);min-height:0;padding:0;line-height:1;font-size:16px}:root #standalone-fullmetal{background:#171b20!important;color:#dce6ee!important;opacity:1!important;filter:none!important;mix-blend-mode:normal!important;isolation:isolate;font-family:Arial,sans-serif!important;font-weight:400!important;font-style:normal!important}\n:root #standalone-fullmetal,:root #standalone-fullmetal *{font-family:Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important;-webkit-text-fill-color:currentColor!important;letter-spacing:normal!important}\n:root #standalone-fullmetal header{background:#252b31!important}\n:root #standalone-fullmetal{color:#dce6ee!important}\n:root #standalone-fullmetal label,:root #standalone-fullmetal .slot-label{color:#c0ced8!important}\n:root #standalone-fullmetal legend,:root #standalone-fullmetal strong,:root #standalone-fullmetal header b{color:#edf3f7!important}\n:root #standalone-fullmetal small{color:#b1c0cb!important}\n:root #standalone-fullmetal input:not([type=\"checkbox\"]),:root #standalone-fullmetal select,:root #standalone-fullmetal textarea{color:#dce6ee!important}\n:root #standalone-fullmetal input::placeholder,:root #standalone-fullmetal textarea::placeholder{color:#8fa2b0!important;opacity:1}\n:root #standalone-fullmetal button{color:#dce6ee!important}\n:root #standalone-fullmetal header button:has(svg),:root #standalone-fullmetal button:has(svg){display:inline-flex;align-items:center;justify-content:center;color:#12c9bd!important}\n:root #standalone-fullmetal [aria-label^=\"Uchwyt\"]{color:#b1c0cb!important}\n:root #standalone-fullmetal button svg{display:block;max-width:100%;max-height:100%;flex-shrink:0}\n:root #standalone-fullmetal [data-status]{color:#b1c0cb!important}\n:root #standalone-fullmetal [data-usage]{color:#c0ced8!important}\n:root #e2-caller-panel .e2-ide{color:#12c9bd!important}\n\n:root #standalone-fullmetal label{font-size:12px!important;font-weight:400!important}\n:root #standalone-fullmetal legend,:root #standalone-fullmetal strong,:root #standalone-fullmetal header b{font-weight:600!important}\n:root #standalone-fullmetal input:not([type=\"checkbox\"]),:root #standalone-fullmetal select,:root #standalone-fullmetal textarea{font-size:12px!important;background:#1b242c}\n:root #e2-caller-panel,:root #wolacz-global-panel > div:first-child{background:#252b31!important}\n:root #e2-caller-panel .e2-auto{font-size:11px!important}\n\n:root #standalone-fullmetal label:has(>input[type=\"checkbox\"]){display:flex!important;align-items:center;gap:6px;line-height:1.4}\n\n:root #standalone-fullmetal input[type=\"checkbox\"]{-webkit-appearance:none!important;appearance:none!important;box-sizing:border-box!important;position:relative!important;transform:none!important;filter:none!important;display:grid!important;place-content:center!important;width:14px!important;height:14px!important;min-width:14px!important;min-height:14px!important;flex:none!important;padding:0!important;margin:0!important;border:1px solid #668298!important;border-radius:3px!important;background:#252b31!important;background-image:none!important;box-shadow:none!important;cursor:pointer;font:12px Arial,sans-serif!important;text-shadow:none!important;-webkit-text-stroke:0!important}\n:root #standalone-fullmetal input[type=\"checkbox\"]:checked{border-color:#668298!important;background:#252b31!important;background-image:none!important}\n:root #standalone-fullmetal input[type=\"checkbox\"]::before{content:none!important;display:none!important}\n:root #standalone-fullmetal input[type=\"checkbox\"]::after{content:none!important;display:none!important}\n:root #standalone-fullmetal input[type=\"checkbox\"]:checked::after{content:'✓'!important;display:block!important;position:static!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;transform:none!important;background:none!important;box-shadow:none!important;color:#12c9bd!important;-webkit-text-fill-color:#12c9bd!important;-webkit-text-stroke:0!important;text-shadow:none!important;font:12px/12px Arial,sans-serif!important}\n:root #standalone-fullmetal input[type=\"checkbox\"]:focus-visible{outline:2px solid #12c9bd;outline-offset:1px}\n:root #standalone-fullmetal input[type=\"checkbox\"]:disabled{opacity:.45;cursor:not-allowed}\n".replaceAll('__TILE_HEIGHT__', tileHeight + 'px');
-    document.head.appendChild(tileStyle);
+    // The NI frame uses game CSS; the legacy skin is installed only on SI.
     // Centre the existing panel grip without replacing its button or event handlers.
     const panelGrip = document.querySelector('#gogatek-panel')?.shadowRoot?.querySelector('.move');
     if (panelGrip && !panelGrip.dataset.gogatkiCentered) {
@@ -463,6 +464,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         if (typeof config.blackList !== 'string') config.blackList = '';
         panel = document.createElement('section');
         panel.id = 'standalone-fullmetal';
+        const nativeWindow = !!engine();
         panel.innerHTML = `<header><b>Ulepa</b><button data-scan type="button" title="Podgląd ekwipunku" aria-label="Podgląd ekwipunku"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></button><button data-run type="button" title="Najpierw sprawdź podgląd ekwipunku" aria-label="Uruchom ręczne przetwarzanie" disabled><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 10 7-10 7V5Z"/></svg></button><button data-min type="button" title="Pokaż ustawienia" aria-label="Ustawienia Ulepy"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h11v2h8l-4 3h-5v2h3v2H5v-2h3v-2H6l-4-3v-2Z"/><path d="m10 12 5.5-5.5M14 1.5 21.5 9 19 11.5 11.5 4 14 1.5Z"/></svg></button></header>
         <main><div data-usage>Dzisiaj ulepszono: —</div>
         <div class="slot-label">Przedmiot do ulepszania:</div><div class="slots"><button class="item-slot" data-slot-target type="button" aria-label="Cel ogólny"></button></div>
@@ -481,12 +483,106 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         <small data-buffer>Bufor łupu: 0</small></fieldset>
         <div class="actions"><button type="button" data-stop>STOP</button></div>
         </details><div data-preview></div></main>`;
+
+        let nativeControls;
+        if (nativeWindow) {
+            panel.className = 'border-window transparent gogatki-ulepa-native';
+            const oldHeader = panel.querySelector('header');
+            const header = document.createElement('div');
+            header.className = 'header-label-positioner';
+            header.innerHTML = '<div class="draggable-window-element"></div><div class="header-label"><div class="left-decor"></div><div class="right-decor"></div><div class="text" name="Ulepa">Ulepa</div></div>';
+            const main = panel.querySelector('main');
+            main.className = 'content';
+            const inner = document.createElement('div');
+            inner.className = 'inner-content ulepa-content';
+            inner.append(...main.childNodes); main.append(inner);
+            const actions = document.createElement('div');
+            actions.className = 'ulepa-actions';
+            actions.append(...oldHeader.querySelectorAll('button')); inner.prepend(actions);
+            oldHeader.replaceWith(header);
+            const tools = document.createElement('div');
+            tools.className = 'transparent-window-buttons-menu';
+            tools.innerHTML = '<div class="increase-opacity" role="button" tabindex="0" aria-label="Zmień przezroczystość"></div><div class="collapse" role="button" tabindex="0" aria-label="Zwiń do docku" title="Zwiń do docku"></div>';
+            const corner = document.createElement('div');
+            corner.className = 'close-button-corner-decor';
+            corner.innerHTML = '<button type="button" class="close-button" aria-label="Zamknij okno Ulepy" title="Zwiń do docku"><div class="ie-icon ie-icon-close"></div></button>';
+            const art = document.createElement('div'); art.className = 'border-image'; art.setAttribute('aria-hidden', 'true');
+            const compact = document.createElement('div'); compact.className = 'ulepa-compact-controls';
+            panel.append(corner, art, tools, compact);
+            const opacityKey = 'gogatki:ulepa:opacity:v1';
+            let level = 3;
+            try {
+                const saved = typeof GM_getValue === 'function' ? GM_getValue(opacityKey, 3) : localStorage.getItem(opacityKey);
+                if (saved !== null && Number.isInteger(+saved) && +saved >= 0 && +saved <= 5) level = +saved;
+            } catch {}
+            const opacity = tools.querySelector('.increase-opacity');
+            const updateOpacity = () => {
+                panel.dataset.opacityLvl = String(level);
+                opacity.title = 'Poziom tła: ' + level + '/5 · kliknij, aby zmienić';
+                opacity.setAttribute('aria-label', 'Zmień przezroczystość, poziom tła ' + level + ' z 5');
+            };
+            const activate = (node, callback) => {
+                node.addEventListener('click', event => { event.stopPropagation(); callback(); });
+                node.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); callback(); }
+                });
+            };
+            activate(opacity, () => {
+                level = (level + 1) % 6; updateOpacity();
+                try { if (typeof GM_setValue === 'function') GM_setValue(opacityKey, level); else localStorage.setItem(opacityKey, String(level)); } catch {}
+            });
+            const minimize = () => panel.querySelector('[data-min]').dispatchEvent(new window.MouseEvent('contextmenu', {bubbles:true, cancelable:true}));
+            activate(tools.querySelector('.collapse'), minimize);
+            corner.querySelector('button').onclick = minimize;
+            updateOpacity();
+            nativeControls = {actions, compact};
+        } else document.head.appendChild(tileStyle);
         const style = document.createElement('style');
+        if (nativeWindow) {
+            // No header, title, sprite or backdrop geometry overrides: these belong to NI.
+            style.textContent = `
+#standalone-fullmetal.gogatki-ulepa-native{position:fixed;z-index:99999;max-width:95vw;isolation:isolate}
+#standalone-fullmetal .ulepa-content{color:var(--cp-text,#ddd);font:12px/1.3 Arial,sans-serif;max-height:75vh;overflow:auto}
+#standalone-fullmetal .ulepa-content [hidden]{display:none!important}
+#standalone-fullmetal .ulepa-actions{display:flex;justify-content:flex-end;align-items:center;gap:4px;margin-bottom:3px}
+#standalone-fullmetal .ulepa-actions button,#standalone-fullmetal .ulepa-compact-controls button{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;background:none;color:var(--cp-cyan,#bbb);cursor:pointer;flex:none}
+#standalone-fullmetal .ulepa-actions svg,#standalone-fullmetal .ulepa-compact-controls svg{pointer-events:none}
+#standalone-fullmetal .ulepa-actions button:disabled{opacity:.4;cursor:default}
+#standalone-fullmetal .ulepa-content label{display:block;margin:5px 0}
+#standalone-fullmetal .ulepa-content label:has(>input[type=checkbox]){display:flex;align-items:center;gap:6px}
+#standalone-fullmetal .ulepa-content input[type=checkbox]{appearance:auto;width:14px;height:14px;flex:none;accent-color:var(--cp-cyan,#719b35)}
+#standalone-fullmetal .ulepa-content select,#standalone-fullmetal .ulepa-content textarea,#standalone-fullmetal .ulepa-content input[type=number]{box-sizing:border-box;width:100%}
+#standalone-fullmetal .ulepa-content fieldset{border:1px solid var(--cp-line,#777);padding:5px;margin:8px 0}
+#standalone-fullmetal [data-rarities],#standalone-fullmetal [data-classes]{display:flex;flex-wrap:wrap;gap:6px}
+#standalone-fullmetal .slot-label,#standalone-fullmetal [data-usage],#standalone-fullmetal [data-progress]{text-align:center}
+#standalone-fullmetal .slot-label{margin:5px 0}
+#standalone-fullmetal .slots{display:flex;justify-content:center;gap:4px}
+#standalone-fullmetal .item-slot{box-sizing:border-box;width:34px;height:34px;padding:0;border:2px ridge #605b53;border-radius:0;background:#292727;display:flex;align-items:center;justify-content:center}
+#standalone-fullmetal .item-slot img{width:32px;height:32px;object-fit:contain;pointer-events:none}
+#standalone-fullmetal .item-slot.drop-hover{border-color:#33d5b0}
+#standalone-fullmetal [data-progress]{color:var(--cp-cyan,#ddd);margin:6px 0;overflow-wrap:anywhere}
+#standalone-fullmetal [data-notice],#standalone-fullmetal [data-status]{color:#ffdc9c;font-size:11px;margin:5px 0;overflow-wrap:anywhere}
+#standalone-fullmetal [data-settings]>summary{display:none}
+#standalone-fullmetal [data-settings]{margin-top:4px}
+#standalone-fullmetal [data-preview]{max-height:200px;overflow:auto;overflow-wrap:anywhere;margin-top:8px}
+#standalone-fullmetal [data-preview]:empty{display:none}
+#standalone-fullmetal [data-preview] strong{display:block;margin-top:8px}
+#standalone-fullmetal .ulepa-compact-controls{display:none}
+#standalone-fullmetal[data-compact=true]{box-sizing:border-box;width:28px;height:28px;min-width:0;border:1px solid #668298;border-radius:4px;background:#252b31;color:#12c9bd}
+#standalone-fullmetal[data-compact=true]>:not(.ulepa-compact-controls){display:none!important}
+#standalone-fullmetal[data-compact=true]>.ulepa-compact-controls{display:block;width:100%;height:100%}
+#standalone-fullmetal[data-compact=true] .ulepa-compact-controls button{width:100%;height:100%;color:#12c9bd}
+`;
+            for (const button of panel.querySelectorAll('[data-refresh],[data-stop]')) button.classList.add('bck','button','small',button.hasAttribute('data-stop') ? 'red' : 'green');
+            for (const input of panel.querySelectorAll('select,textarea,input[type=number]')) input.classList.add('default');
+        } else {
+
         style.textContent = `#standalone-fullmetal{position:fixed;box-sizing:border-box;width:242px;max-width:95vw;background:#171719ed;color:#eee;border:1px solid #668298;border-radius:4px;z-index:99999;font:12px/1.3 Arial;box-shadow:0 6px 22px #0009}#standalone-fullmetal *{box-sizing:border-box}#standalone-fullmetal header{display:flex;justify-content:space-between;align-items:center;cursor:move;padding:3px 5px;background:#25272a;gap:4px;touch-action:none;border-radius:8px}#standalone-fullmetal main{padding:4px;max-height:75vh;overflow:auto}#standalone-fullmetal label{display:block;margin:5px 0}#standalone-fullmetal select,#standalone-fullmetal textarea,#standalone-fullmetal input[type=number]{width:100%;background:#0e1821;color:#eee;border:1px solid #60788b;border-radius:3px;padding:4px}#standalone-fullmetal button{background:#38566c;color:#fff;border:1px solid #6d879a;border-radius:4px;padding:5px;cursor:pointer}#standalone-fullmetal button:disabled{opacity:.4;cursor:default}#standalone-fullmetal fieldset{border:1px solid #496174;margin:8px 0}#standalone-fullmetal [data-rarities],#standalone-fullmetal [data-classes]{display:flex;flex-wrap:wrap;gap:6px}#standalone-fullmetal .actions{display:flex;gap:5px;flex-wrap:wrap}#standalone-fullmetal [data-status]{color:#ffdc9c;margin:0 0 5px;white-space:pre-wrap}#standalone-fullmetal [data-preview]{max-height:200px;overflow:auto;margin-top:8px;word-break:break-word}#standalone-fullmetal [data-preview] strong{display:block;margin-top:8px}#standalone-fullmetal [data-stop]{background:#803c38}`;
         style.textContent += `#standalone-fullmetal header b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-size:12px}#standalone-fullmetal header button{padding:0 4px;background:none;border:0}#standalone-fullmetal .slot-label{text-align:center;margin:5px 0}#standalone-fullmetal .slots{display:flex;justify-content:center;gap:4px}#standalone-fullmetal .item-slot{width:34px;height:34px;padding:0;border:2px ridge #605b53;border-radius:0;background:#292727;display:flex;align-items:center;justify-content:center}#standalone-fullmetal .item-slot img{width:32px;height:32px;object-fit:contain;pointer-events:none}#standalone-fullmetal .item-slot.drop-hover{border-color:#33d5b0;background:#294a3f}#standalone-fullmetal [data-usage]{text-align:center;font-size:12px}#standalone-fullmetal [data-progress]{color:#12c9bd;text-align:center;margin:6px 0;overflow-wrap:anywhere}#standalone-fullmetal [data-notice]{color:#ffbd89;font-size:11px;margin:5px 0;overflow-wrap:anywhere}#standalone-fullmetal [data-settings]>summary{display:none}#standalone-fullmetal:has([data-settings][open]){width:242px}#standalone-fullmetal header{border-radius:4px}#standalone-fullmetal [data-settings]{margin-top:4px}`;
         style.textContent += `#standalone-fullmetal[data-compact="true"]{width:32px!important;height:32px}#standalone-fullmetal[data-compact="true"] header{height:30px;padding:0;justify-content:center}#standalone-fullmetal[data-compact="true"] header b,#standalone-fullmetal[data-compact="true"] [data-scan],#standalone-fullmetal[data-compact="true"] [data-run]{display:none}#standalone-fullmetal[data-compact="true"] header button{width:30px;height:30px;font-size:18px;padding:0}`;
         style.textContent += `#standalone-fullmetal header [data-scan],#standalone-fullmetal header [data-run]{flex:0 0 22px;width:22px;height:22px;padding:0;font-size:14px;line-height:22px}#standalone-fullmetal header [data-run]{color:#6ed2a5}`;
         style.textContent += '#standalone-fullmetal [data-preview]:empty{display:none}';
+        }
         document.head.append(style);
         document.body.append(panel);
         ui = Object.fromEntries([...panel.querySelectorAll('*')].flatMap(node => [...node.attributes].filter(attr => attr.name.startsWith('data-')).map(attr => [attr.name.slice(5), node])));
@@ -550,9 +646,9 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             const y = Math.max(0, Math.min(+config.top || 0, Math.max(0, window.innerHeight - 40)));
             panel.style.left = 'auto'; panel.style.right = `${config.right}px`; panel.style.top = `${y}px`;
         }
-        const header = panel.querySelector('header'); let drag;
+        const header = panel.querySelector(nativeWindow ? '.header-label-positioner' : 'header'); let drag;
         header.onpointerdown = event => {
-            if (event.button !== 0 || event.target.closest('button, input')) return;
+            if (event.button !== 0 || event.target.closest('button, input, [role=button]')) return;
             drag = { x: event.clientX, y: event.clientY, right: config.right, top: parseFloat(panel.style.top) };
             header.setPointerCapture(event.pointerId); event.preventDefault();
         };
@@ -563,6 +659,12 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         function settingsVisibility() {
             config.settingsOpen = ui.settings.open;
             panel.setAttribute('data-compact', String(!!config.compact));
+            if (nativeControls) {
+                panel.classList.toggle('border-window', !config.compact);
+                panel.classList.toggle('transparent', !config.compact);
+                const target = config.compact ? nativeControls.compact : nativeControls.actions;
+                if (ui.min.parentNode !== target) target.append(ui.min);
+            }
             panel.querySelector('main').hidden = !!config.compact;
             ui.min.title = config.compact ? 'Pokaż dodatek' : (ui.settings.open ? 'Schowaj ustawienia' : 'Pokaż ustawienia') + ' · PPM: zwiń do ikony';
             ui.min.setAttribute?.('aria-expanded', String(ui.settings.open));
