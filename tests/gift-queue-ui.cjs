@@ -101,7 +101,7 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
   if(!standalone){
    const rewardStyle=await tile.evaluate(node=>{
     const box=node.getBoundingClientRect(),svg=node.querySelector('svg');
-    return{width:box.width,height:box.height,icon:svg.getBoundingClientRect().width,animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor};
+    return{width:box.width,height:box.height,icon:parseFloat(getComputedStyle(svg).width),animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor};
    });
    assert.deepEqual(rewardStyle,{width:42,height:42,icon:24,animation:'gogatki-gift-pulse',border:'rgb(102, 130, 152)'},'Reward keeps its enlarged animated tile');
   }
@@ -144,7 +144,11 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
    });
    assert.deepEqual(idleStyle,{width:28,height:28,icon:18,color:'rgb(18, 201, 189)',opacity:'1',background:'rgba(0, 0, 0, 0)',header:'rgba(0, 0, 0, 0)',button:'rgba(0, 0, 0, 0)',border:'rgba(0, 0, 0, 0)',shadow:'none',disabled:true},'Idle Gift matches other dock icons without enabling empty claims');
    await tile.hover();
-   assert.equal(await tile.locator('button').evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(255, 255, 255, 0.05)','Idle hover matches dock buttons');
+   const hoverStyle=await tile.locator('button').evaluate(node=>{
+    const style=getComputedStyle(node);
+    return{background:style.backgroundColor,border:style.borderTopWidth,radius:style.borderRadius,shadow:style.boxShadow,before:getComputedStyle(node,'::before').content,after:getComputedStyle(node,'::after').content};
+   });
+   assert.deepEqual(hoverStyle,{background:'rgba(0, 0, 0, 0)',border:'0px',radius:'0px',shadow:'none',before:'none',after:'none'},'Idle Gift has no circle or decoration, including on hover');
   }
   assert.equal(await page.evaluate(()=>window.name),'margonem-game-window','original window name restored after queue');
   assert.equal(run.results.length,2);assert.equal(run.results.reduce((n,r)=>n+r.promotionsClaimed,0),4);
