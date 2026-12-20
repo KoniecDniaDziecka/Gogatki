@@ -2,7 +2,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const source=fs.readFileSync(path.join(__dirname,'../gogatki/modules/backpack.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../sources/shared/native-windows.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'../gogatki/modules/backpack.js'),'utf8');
 const dock=fs.readFileSync(path.join(__dirname,'../gogatki/dock.js'),'utf8');
 async function fixture(browser,options={}){
  const page=await browser.newPage({viewport:{width:1000,height:800}}),errors=[],requests=[];

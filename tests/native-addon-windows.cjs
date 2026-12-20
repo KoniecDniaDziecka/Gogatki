@@ -22,6 +22,11 @@ const cases=[['auto-tp','emergency-item-standalone'],['anty-x','anty-x'],['qf','
    assert.equal(await host.evaluate(e=>e.shadowRoot===null),true,name+' uses real DOM');
    const panel=await host.evaluate(e=>e.classList.contains('gogatki-native-window'))?host:host.locator('.gogatki-native-window');await panel.waitFor({state:'attached'});
    const close=host.locator('button.close-button');assert.equal(await close.count(),1,name+' native close');
+   if(name==='qf'){
+    const before=await host.boundingBox(),grip=await host.locator('.draggable-window-element').boundingBox();
+    await f.page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await f.page.mouse.down();await f.page.mouse.move(grip.x+grip.width/2-40,grip.y+grip.height/2+15,{steps:4});await f.page.mouse.up();
+    const moved=await host.boundingBox();assert.ok(moved.x<before.x,'Native handle uses existing drag and saved position logic');
+   }
    if(['qf','proximity-build'].includes(name)){
     const control=host.locator(name==='qf'?'.q-control':'.gear');
     if(!await close.isVisible())await control.click();
