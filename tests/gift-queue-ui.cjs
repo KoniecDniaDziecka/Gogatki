@@ -101,7 +101,7 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
   if(!standalone){
    const rewardStyle=await tile.evaluate(node=>{
     const box=node.getBoundingClientRect(),svg=node.querySelector('svg');
-    return{width:box.width,height:box.height,icon:svg.getBoundingClientRect().width,animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor};
+    return{width:box.width,height:box.height,icon:parseFloat(getComputedStyle(svg).width),animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor};
    });
    assert.deepEqual(rewardStyle,{width:42,height:42,icon:24,animation:'gogatki-gift-pulse',border:'rgb(102, 130, 152)'},'Reward keeps its enlarged animated tile');
   }
