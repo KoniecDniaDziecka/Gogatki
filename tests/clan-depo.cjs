@@ -13,14 +13,20 @@ async function fixture(browser, options={}){
   window.unsafeWindow=window;window.saved=options.saved || {};window.GM_getValue=(k,d)=>saved[k]??d;window.GM_setValue=(k,v)=>saved[k]=structuredClone(v);
   const nativeTimeout=window.setTimeout.bind(window);
   window.setTimeout=(f,delay,...args)=>nativeTimeout(f,delay===300?5:delay===10000&&options.timeout?40:delay,...args);
-  if(options.timeout){const now=Date.now.bind(Date);let calls=0;Date.now=()=>now()+1000*calls++;}
+  if(options.timeout || options.fastClock){const now=Date.now.bind(Date);let calls=0;Date.now=()=>now()+1000*calls++;}
   window.test={items:structuredClone(options.items || {}),ranges:options.ranges || [{xStart:14,xEnd:18,yStart:0,yEnd:3},{xStart:18,xEnd:22,yStart:0,yEnd:3}],active:0,requests:[],requestTimes:[],live:0,maxLive:0,options};
+  if(options.advanced){
+   if(!options.noBag)test.items[90001]={id:'90001',loc:'g',st:20,x:0,y:0,cl:24,tpl:90001,name:'Torba',stat:'bag='+(options.bagCapacity || 42)};
+   const menu=document.querySelector('.cards-menu');
+   test.ranges.forEach((range,index)=>{const card=document.createElement('div');card.className='card'+(index===0?' active':'');card.dataset.tabNumber=String(index+1);card.textContent=String(index+1);card.addEventListener('click',()=>{if(options.noLoad)return;test.active=index;for(const c of menu.children)c.classList.toggle('active',c===card)});menu.append(card)});
+  }
   const table=()=>{
    const out={};for(const d of Object.values(test.items).filter(d=>d.loc==='c')){(out[d.x] ||= {})[d.y] ||= {};out[d.x][d.y][d.id]={itemData:d};}
    if(options.hiddenItem)(out[14] ||= {})[0]={999:{itemData:{id:999,loc:'c',x:14,y:0,name:'Ukryty'}}};
    return out;
   };
   window.Engine={hero:{d:{id:100,clan:'Test'}},depo:{getVisible:()=>test.active,getDepoOpenTabs:()=>({getSlotsDataToFindFirstFreeSlot:i=>test.ranges[i]}),getDepoItemTable:table},items:{fetchLocationItems:loc=>Object.values(test.items).filter(d=>d.loc===loc).map(d=>options.wrapped?{d}:d),getItemById:id=>test.items[id]&&{d:test.items[id]}},lock:{check:()=>test.battle}};
+  if(options.advanced){Engine.depo.getAmountCards=()=>test.ranges.length;Engine.heroEquipment={getFreeSlots:()=>options.freeSlots ?? ((options.bagCapacity || 42)-Object.values(test.items).filter(d=>d.loc==='g' && Number(d.st || 0)===0).length)}};
   if(options.noGeometry)delete Engine.depo.getDepoOpenTabs;
   if(options.noItemGetters)Engine.items={fetchLocationItems(){throw Error('Unavailable')},getItemById(){throw Error('Unavailable')}};
   if(options.private)document.querySelector('.depo').classList.remove('depo-clan');
@@ -45,6 +51,36 @@ async function fixture(browser, options={}){
     callback({e:'ok'});
    },options.delay || 5);
   };
+  if(options.advanced)window._g=(query,callback)=>{
+   const p=new URLSearchParams(query),op=p.get('op'),id=p.get('id'),d=test.items[id],x=Number(p.get('x')),y=Number(p.get('y')),r=test.ranges[test.active];
+   if(!d)throw Error('Missing source');
+   const inCurrent=point=>point.x>=r.xStart && point.x<r.xEnd && point.y>=r.yStart && point.y<r.yEnd;
+   const at=(loc)=>Object.values(test.items).find(o=>o.loc===loc && Number(o.st || 0)===0 && o.x===x && o.y===y);
+   if(op==='item_get'){const index=Math.floor(y/6),bag=Object.values(test.items).find(o=>o.loc==='g' && o.st===20+index),capacity=Number(bag?.stat.match(/(?:^|;)bag=(\d+)/)?.[1]);if(d.loc!=='c' || !inCurrent(d) || at('g') || x<0 || x>=7 || y<0 || index>2 || !capacity || (y%6)*7+x>=capacity)throw Error('Invalid clan withdrawal');}
+   else if(op==='item_put'){if(d.loc!=='g' || !inCurrent({x,y}) || at('c'))throw Error('Invalid clan deposit');}
+   else if(op==='item_move'){if(d.loc!=='c' || !inCurrent(d) || !inCurrent({x,y}) || at('c'))throw Error('Direct cross-tab/occupied move');}
+   else if(query.startsWith('moveitem&')){if(d.loc!=='g' || !at('g') || at('g').id===d.id)throw Error('Invalid bag merge');}
+   else throw Error('Unexpected advanced request: '+query);
+   test.requests.push(query);test.requestTimes.push(performance.now());test.live++;test.maxLive=Math.max(test.maxLive,test.live);
+   if(options.noResponse)return;
+   nativeTimeout(()=>{
+    test.live--;
+    if(options.rejectAt===test.requests.length){callback({e:'error'});return;}
+    if(op==='item_get')Object.assign(d,{loc:'g',st:0,x,y});
+    else if(op==='item_put')Object.assign(d,{loc:'c',st:0,x,y});
+    else if(op==='item_move')Object.assign(d,{x,y});
+    else {
+     const read=d=>Object.fromEntries(d.stat.split(';').map(s=>s.split('='))),target=at('g'),a=read(d),b=read(target),field=a.amount!==undefined?'amount':'ammo';
+     if(d.tpl!==target.tpl || JSON.stringify(Object.fromEntries(Object.entries(a).filter(([k])=>k!==field)))!==JSON.stringify(Object.fromEntries(Object.entries(b).filter(([k])=>k!==field))))throw Error('Incompatible stacks');
+     const amount=Math.min(Number(a[field]),Number(b.capacity)-Number(b[field]));
+     const set=(d,value)=>{const stats=read(d);stats[field]=String(value);d.stat=Object.entries(stats).map(([k,v])=>v===undefined?k:k+'='+v).join(';')};
+     set(target,Number(b[field])+amount);if(Number(a[field])===amount)delete test.items[id];else set(d,Number(a[field])-amount);
+    }
+    const staged=Object.values(test.items).filter(d=>d.loc==='g' && Number(d.st || 0)===0 && d.id!=='80001').length;test.maxStaged=Math.max(test.maxStaged || 0,staged);
+    if(options.externalChange && test.requests.length===1)test.items[80001].name='Changed outside';
+    callback({e:'ok'});
+   },options.delay || 5);
+  };
   new Function('GogatkiRuntime','unsafeWindow','GM_getValue','GM_setValue',source)({register:definition=>definition.start()},window,GM_getValue,GM_setValue);
   if(options.dock)new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:definition=>window.__gogatkiTileDock=definition.create()},window,GM_getValue,GM_setValue);
  },{source,dock,options});
@@ -53,6 +89,59 @@ async function fixture(browser, options={}){
  const finished=()=>page.waitForFunction(()=>!document.getElementById('gogatki-clan-depo') || document.querySelector('#gogatki-clan-depo .stop').hidden);
  const sort=async(mode='name')=>{await host.locator('.sort-by').selectOption(mode);await host.locator('.sort-secondary').selectOption('none');await host.locator('.primary-direction').evaluate((node,desc)=>{if(node.title.includes('malejąco')!==desc)node.click()},['level','rarity'].includes(mode));await host.locator('.sort-tab').click();await finished()};
  return {page,host,sort,finished,async done(){assert.deepEqual(errors,[]);assert.deepEqual(network,[]);assert.ok(await page.evaluate(()=>test.maxLive<=1));await page.close();cases++}};
+}
+const advancedRanges=[{xStart:0,xEnd:2,yStart:0,yEnd:1},{xStart:2,xEnd:4,yStart:0,yEnd:1}];
+async function testAdvanced(browser){
+ const configure=async(f,all=true)=>{await f.host.locator('.clan-settings').click();await f.host.locator('.all-tabs').setChecked(all);await f.host.locator('.move-delay').fill('0');await f.host.locator('.move-delay').dispatchEvent('change');};
+ const merge=async f=>{await f.host.locator('.merge').click();await f.finished()};
+ const stack=(id,amount,x,extra={})=>item(id,'Stos',x,0,{tpl:10,stat:`amount=${amount};capacity=10;rarity=unique`,...extra});
+ {
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:item(1,'D',0),2:item(2,'C',1),3:item(3,'B',2),4:item(4,'A',3),80001:item(80001,'Original bag',6,5,{loc:'g',st:0})}});
+  await configure(f);await f.sort();
+  assert.deepEqual(await f.page.evaluate(()=>Object.values(test.items).filter(d=>d.loc==='c').sort((a,b)=>a.x-b.x).map(d=>d.name)),['A','B','C','D']);
+  assert.ok(await f.page.evaluate(()=>test.requests.some(q=>q.includes('item_get'))));assert.ok(await f.page.evaluate(()=>test.maxStaged<=2));
+  assert.deepEqual(await f.page.evaluate(()=>[test.items[80001].name,test.items[80001].x,test.items[80001].y]),['Original bag',6,5]);
+  assert.equal(await f.page.evaluate(()=>Object.values(test.items).filter(d=>d.loc==='g' && ![90001,80001].includes(Number(d.id))).length),0);await f.done();
+ }
+ for(const amounts of [[2,3],[7,8]]){
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:stack(1,amounts[0],0),2:stack(2,amounts[1],1)}});await configure(f,false);await merge(f);
+  const actual=await f.page.evaluate(()=>Object.values(test.items).filter(d=>d.loc==='c'));assert.equal(actual.reduce((n,d)=>n+Number(d.stat.match(/amount=(\d+)/)[1]),0),amounts[0]+amounts[1]);
+  assert.ok(actual.every(d=>Number(d.stat.match(/amount=(\d+)/)[1])<=10));assert.equal(actual.length,amounts[0]+amounts[1]>10?2:1);assert.match(await f.host.locator('.clan-status').textContent(),/Połączono par stosów: 1/);await f.done();
+ }
+ {
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:stack(1,2,0),2:stack(2,3,2)}});await configure(f);await merge(f);assert.equal(await f.page.evaluate(()=>test.items[2].loc), 'c');assert.equal(await f.page.evaluate(()=>test.items[1]),undefined);await f.done();
+ }
+ for(const extra of [{stat:'amount=3;capacity=10;rarity=heroic'},{stat:'amount=10;capacity=10;rarity=unique'},{tpl:11},{name:'Zwój zbiega'}]){
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:stack(1,2,0),2:stack(2,3,1,extra)}});await configure(f,false);await merge(f);assert.equal(await f.page.evaluate(()=>test.requests.length),0);await f.done();
+ }
+ for(const options of [{freeSlots:1},{noBag:true},{rejectAt:1},{rejectAt:2},{rejectAt:3},{noLoad:true,fastClock:true}]){
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,...options,items:{1:stack(1,2,0),2:stack(2,3,2)}});await configure(f);await merge(f);assert.doesNotMatch(await f.host.locator('.clan-status').textContent(),/^Połączono/);await f.done();
+ }
+ {
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,delay:150,items:{1:stack(1,2,0),2:stack(2,3,1)}});await configure(f,false);await f.host.locator('.merge').click();await f.page.waitForFunction(()=>test.requests.length>=1);await f.host.locator('.stop').click();await f.finished();await f.page.waitForTimeout(200);assert.equal(await f.page.evaluate(()=>test.requests.length),1);assert.match(await f.host.locator('.clan-status').textContent(),/torbę|torbie/);await f.done();
+ }
+ {
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:stack(1,2,0),2:stack(2,3,0,{loc:'g',st:0})}});await configure(f,false);await f.host.locator('.auto-merge').setChecked(true);assert.equal(await f.page.evaluate(()=>test.requests.length),0);
+  await f.page.evaluate(()=>Object.assign(test.items[2],{loc:'c',x:1,y:0}));await f.page.waitForFunction(()=>test.requests.length>0);await f.finished();assert.equal(await f.page.evaluate(()=>Object.values(test.items).filter(d=>d.loc==='c').length),1);await f.done();
+ }
+
+ for(const options of [{noResponse:true,fastClock:true},{externalChange:true}]){
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,...options,items:{1:stack(1,2,0),2:stack(2,3,1),80001:item(80001,'Original bag',6,5,{loc:'g',st:0})}});await configure(f,false);await merge(f);assert.equal(await f.page.evaluate(()=>test.requests.length),1);assert.doesNotMatch(await f.host.locator('.clan-status').textContent(),/^Połączono/);await f.done();
+ }
+ for(const extra of [{stat:'amount=3;capacity=10;rarity=unique;permbound'},{stat:'amount=3;capacity=10;rarity=unique;expires=99999'}]){
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:stack(1,2,0),2:stack(2,3,1,extra)}});await configure(f,false);await merge(f);assert.equal(await f.page.evaluate(()=>test.requests.length),0);await f.done();
+ }
+ {
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,items:{1:stack(1,2,0,{name:'Zwój zbiega'}),2:stack(2,3,1,{name:'Zwój zbiega'})}});await configure(f,false);await merge(f);assert.equal(await f.page.evaluate(()=>test.requests.length),0);await f.done();
+ }
+ {
+  const f=await fixture(browser,{advanced:true,ranges:advancedRanges,bagCapacity:1,freeSlots:2,items:{1:stack(1,2,0),2:stack(2,3,1),90002:item(90002,'Second bag',0,0,{loc:'g',st:21,stat:'bag=1'})}});await configure(f,false);await merge(f);assert.match(await f.host.locator('.clan-status').textContent(),/Połączono/);assert.ok(await f.page.evaluate(()=>test.requests.some(q=>q.includes('item_get') && q.endsWith('&y=6'))));await f.done();
+ }
+ for(let seed=1;seed<=5;seed++){
+  const positions=Array.from({length:8},(_,i)=>(i*3+seed)%8),items=Object.fromEntries(positions.map((position,i)=>[i+1,item(i+1,'Item '+((i*5+seed)%8),position)]));
+  const f=await fixture(browser,{advanced:true,ranges:[{xStart:0,xEnd:4,yStart:0,yEnd:1},{xStart:4,xEnd:8,yStart:0,yEnd:1}],items});await configure(f);await f.sort();
+  assert.deepEqual(await f.page.evaluate(()=>Object.values(test.items).filter(d=>d.loc==='c').sort((a,b)=>a.x-b.x).map(d=>d.name)),Object.values(items).map(d=>d.name).sort());assert.ok(await f.page.evaluate(()=>test.maxStaged<=2));await f.done();
+ }
 }
 (async()=>{
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
@@ -156,6 +245,7 @@ async function fixture(browser, options={}){
    const f=await fixture(browser,{saved:{'clan-depo:global:v1':{sortBy:'level',collapsed:false,right:50,top:200}},items:{1:item(1,'A',14)}});
    assert.equal(await f.host.locator('.sort-by').inputValue(),'level');assert.match(await f.host.locator('.primary-direction').getAttribute('title'),/malejąco/);assert.equal(await f.host.locator('.move-delay').inputValue(),'100');await f.done();
   }
+  await testAdvanced(browser);
   console.log(`PASS ${cases} clan-depot cases: tab boundaries, one in-flight request, cycles/full tabs, embedded native UI, two sort keys/directions, timing, private Depo+ coexistence, concurrent changes and cancellation.`);
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

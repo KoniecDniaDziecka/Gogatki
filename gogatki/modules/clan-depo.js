@@ -1,4 +1,4 @@
-// Depo klanowe+ 1.1.0 — embedded controls; confirmed moves within one tab.
+// Depo klanowe+ 1.2.0 — embedded sorting and stack merging, cross-tab moves via bags.
 GogatkiRuntime.register({id:'clan-depo',name:'Depo klanowe+',description:'Sortowanie otwartej zakładki depozytu klanowego (NI).',start(){
 'use strict';
 // Clan-depot adapter based on Gogatki Depo+'s empty-cell sorting planner.
@@ -20,10 +20,10 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         if (!raw || typeof raw !== 'object') return null;
         const d=raw.itemData || raw.d || raw, id=Number(d.id ?? fallbackId);
         if (!Number.isSafeInteger(id) || id<=0 || d.del) return null;
-        return {id,loc:d.loc,x:coordinate(d.x)?Number(d.x):NaN,y:coordinate(d.y)?Number(d.y):NaN,name:d.name,cl:d.cl,tpl:d.tpl,value:d.value,stat:stats(d.stat)};
+        return {id,loc:d.loc,st:Number(d.st || 0),x:coordinate(d.x)?Number(d.x):NaN,y:coordinate(d.y)?Number(d.y):NaN,name:d.name,cl:d.cl,tpl:d.tpl,value:d.value,stat:stats(d.stat)};
     }
-    const stamp = items => JSON.stringify(items.map(d=>[d.id,d.loc,d.x,d.y,d.name,d.cl,d.tpl,d.value,Object.entries(d.stat).sort(([a],[b])=>a.localeCompare(b))]).sort((a,b)=>a[0]-b[0]));
-    function inspect() {
+    const stamp = items => JSON.stringify(items.map(d=>[d.id,d.loc,d.st,d.x,d.y,d.name,d.cl,d.tpl,d.value,Object.entries(d.stat).map(([k,v])=>[k,String(v)]).sort(([a],[b])=>a.localeCompare(b))]).sort((a,b)=>a[0]-b[0]));
+    function inspect(selectedRange) {
         if (disposed) throw Error('Dodatek został zatrzymany.');
         const engine=page.Engine, depot=engine?.depo;
         if (!engine) throw Error('Depo klanowe+ działa tylko na NI.');
@@ -32,7 +32,7 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         const hero=engine.hero?.d?.id;
         if (!hero) throw Error('Poczekaj na wczytanie postaci.');
         if (typeof depot?.getDepoItemTable!=='function' || typeof depot?.getVisible!=='function' || typeof depot?.getDepoOpenTabs!=='function') throw Error('Poczekaj na dane depozytu.');
-        const visible=depot.getVisible(), raw=depot.getDepoOpenTabs()?.getSlotsDataToFindFirstFreeSlot?.(visible);
+        const visible=depot.getVisible(), raw=selectedRange || depot.getDepoOpenTabs()?.getSlotsDataToFindFirstFreeSlot?.(visible);
         if (!raw || !['xStart','xEnd','yStart','yEnd'].every(k=>coordinate(raw[k]))) throw Error('Nie udało się odczytać wymiarów zakładki.');
         const range=Object.fromEntries(['xStart','xEnd','yStart','yEnd'].map(k=>[k,Number(raw[k])]));
         if (range.xEnd<=range.xStart || range.yEnd<=range.yStart || (range.xEnd-range.xStart)*(range.yEnd-range.yStart)>2000) throw Error('Nieprawidłowe wymiary zakładki.');
@@ -123,7 +123,8 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         }
     }
     async function sort(options) {
-        if(active || disposed)return;
+        if(active || transfers.busy || disposed)return;
+        if(options?.allTabs)return transfers.sort(options);
         let run;
         try {
             const modes=['name','type','level','rarity','amount','value'];
@@ -143,7 +144,201 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
             if(!disposed)onStatus(`${run?`Wykonano ${run.completed} ruchów. `:''}${error.message}${run?.inFlight?' Wysłane przeniesienie może jeszcze zostać wykonane.':''}`);
         } finally {if(run && active===run){active=null;onBusy(false);}}
     }
-    return {inspect,sort,stop(){if(active)active.cancelled=true;},destroy(){disposed=true;if(active)active.cancelled=true;},get busy(){return !!active;}};
+    const transfers=createClanDepotTransfers({page,inspect,item,stamp,ordered,cells,inside,onStatus,onBusy});
+    return {inspect,sort,merge(options){if(!active && !disposed)return transfers.merge(options)},deposits:transfers.deposits,isBagOperationBusy:()=>transfers.busy,stop(){if(active)active.cancelled=true;transfers.stop()},destroy(){disposed=true;if(active)active.cancelled=true;transfers.destroy()},get busy(){return !!active || transfers.busy;}};
+}
+
+// Clan item_get/item_put + coordinates confirmed by the user's NI readout.
+// Ordinary bag coordinates (7 columns, 6 rows per bag; equipped st=20..22)
+// follow Gargonem's findFreeSlotForItem. No key bag or unrelated bag stacks.
+function createClanDepotTransfers({page,inspect,item,stamp,ordered,cells,inside,onStatus,onBusy}) {
+    let active=null,disposed=false,previousLocations=null;
+    const sleep=ms=>new Promise(resolve=>page.setTimeout(resolve,ms));
+    const pointKey=p=>`${p.x}:${p.y}`;
+    function bagItems() {
+        const raw=page.Engine?.items?.fetchLocationItems?.('g');
+        if(!raw || typeof raw!=='object')throw Error('Nie udało się odczytać przedmiotów w torbie.');
+        const entries=typeof raw.entries==='function'?[...raw.entries()]:Object.entries(raw);
+        const items=entries.map(([id,value])=>item(value,id)).filter(d=>d?.loc==='g');
+        if(items.some(d=>!Number.isSafeInteger(d.st) || d.st===0 && (!Number.isSafeInteger(d.x) || !Number.isSafeInteger(d.y))))throw Error('Niepełne dane pozycji przedmiotów w torbie.');
+        return items;
+    }
+    function freeBagSlot(subject, bags=bagItems()) {
+        const free=Number(page.Engine?.heroEquipment?.getFreeSlots?.());
+        if(!Number.isSafeInteger(free) || free<1)throw Error('Brak wolnego miejsca w torbie.');
+        for(let index=0;index<3;index++) {
+            const definition=bags.find(d=>d.st===20+index),capacity=Number(definition?.stat.bag);
+            if(!Number.isInteger(capacity) || capacity<1 || capacity>42)continue;
+            const allowed=String(definition.stat.btype || '').split(',').filter(Boolean).map(Number);
+            if(allowed.length && !allowed.includes(Number(subject.cl)))continue;
+            for(let slot=0;slot<capacity;slot++) {
+                const point={x:slot%7,y:index*6+Math.floor(slot/7)};
+                if(!bags.some(d=>d.st===0 && d.x===point.x && d.y===point.y))return point;
+            }
+        }
+        throw Error('Brak potwierdzonego wolnego pola w zwykłych torbach.');
+    }
+    function assertContext(run, allowCancel=false) {
+        if(disposed || run.cancelled && !allowCancel)throw Error('Operacja zatrzymana.');
+        if(page.Engine?.lock?.check?.('battle'))throw Error('Rozpoczęła się walka.');
+        if(page.__gogatkiStosPlus?.busy)throw Error('Poczekaj na zakończenie działania Stos+.');
+        const now=inspect(), old=run.initial;
+        if(now.engine!==old.engine || now.depot!==old.depot || now.windowNode!==old.windowNode || now.hero!==old.hero || now.clan!==old.clan || now.visible!==run.tab)throw Error('Zmieniono postać, depozyt lub zakładkę.');
+        const known=run.tabs.find(tab=>tab.index===run.tab);
+        if(known && JSON.stringify(now.range)!==JSON.stringify(known.range))throw Error('Zmieniono wymiary zakładki.');
+        return now;
+    }
+    async function selectTab(run, index) {
+        assertContext(run);
+        if(run.tab===index)return;
+        const card=run.initial.windowNode.querySelector(`.cards-menu .card[data-tab-number="${index+1}"]`);
+        if(!card || card.classList.contains('disabled'))throw Error('Zakładka nie jest dostępna.');
+        // The native click loads the tab through the game's own API.
+        run.tab=index;card.click();const end=Date.now()+10000;
+        while(true) {
+            if(disposed || run.cancelled)throw Error('Operacja zatrzymana.');
+            const current=inspect();
+            if(current.visible===index && !card.classList.contains('not-loaded-items')){assertContext(run);return;}
+            if(current.visible!==index && current.visible!==run.lastTab)throw Error('Zmieniono zakładkę poza operacją.');
+            if(Date.now()>end)throw Error('Nie udało się wczytać zakładki.');
+            await sleep(50);
+        }
+    }
+    async function scan(run, allTabs) {
+        const first=run.initial;
+        let indices=[first.visible];
+        if(allTabs) {
+            const count=Number(first.depot.getAmountCards?.());
+            if(!Number.isInteger(count) || count<1 || count>30)throw Error('Nie udało się odczytać liczby zakładek.');
+            indices=Array.from({length:count},(_,i)=>i);
+        }
+        for(const index of indices) {
+            run.lastTab=run.tab;await selectTab(run,index);
+            const before=inspect();await sleep(60);const after=assertContext(run);
+            if(stamp(before.items)!==stamp(after.items))throw Error('Zawartość zmieniła się podczas odczytu zakładek.');
+            run.tabs.push({index,range:after.range});
+        }
+        run.expected=snapshot(run);
+        run.originalIds=new Set(run.expected.filter(d=>d.loc==='c').map(d=>d.id));
+    }
+    function snapshot(run) {
+        assertContext(run);
+        const items=run.tabs.flatMap(tab=>inspect(tab.range).items);
+        if(new Set(items.map(d=>d.id)).size!==items.length)throw Error('Zakładki mają niespójne dane przedmiotów.');
+        return [...items,...bagItems()];
+    }
+    function assertItems(run) {
+        const current=snapshot(run);
+        if(stamp(current)!==stamp(run.expected))throw Error('Ktoś zmienił zawartość depozytu lub torby.');
+        return current;
+    }
+    function tabOf(run, point) {
+        const tab=run.tabs.find(tab=>inside(point,tab.range));
+        if(!tab)throw Error('Pole poza wybranymi zakładkami.');
+        return tab.index;
+    }
+    async function activate(run,index) {
+        assertItems(run);run.lastTab=run.tab;await selectTab(run,index);assertItems(run);
+    }
+    async function request(run, query, expected) {
+        assertItems(run);
+        const wait=run.delay-(page.performance.now()-run.lastSentAt);
+        if(wait>0)await sleep(wait);
+        assertItems(run);
+        const beforeStamp=stamp(run.expected),afterStamp=stamp(expected);
+        let error=null;run.inFlight=true;run.lastSentAt=page.performance.now();
+        page._g(query,response=>{if(response && (response.error || /^(?:error|err|fail)$/i.test(String(response.e))))error=Error('Gra odrzuciła operację. Sprawdź uprawnienia do depozytu.');});
+        const deadline=Date.now()+10000;
+        while(true) {
+            if(error)throw error;
+            const actual=stamp(snapshot(run));
+            if(actual===afterStamp){run.expected=expected;run.inFlight=false;run.requests++;return;}
+            if(actual!==beforeStamp)throw Error('Gra zmieniła przedmioty inaczej niż oczekiwano.');
+            if(Date.now()>=deadline)throw Error('Brak potwierdzenia. Żądanie nie będzie ponawiane.');
+            await sleep(20);
+        }
+    }
+    async function take(run,id) {
+        const d=run.expected.find(d=>d.id===id);
+        if(!d || d.loc!=='c')throw Error('Przedmiot nie znajduje się w depozycie.');
+        await activate(run,tabOf(run,d));
+        const to=freeBagSlot(d,run.expected.filter(d=>d.loc==='g'));
+        const expected=run.expected.map(d=>d.id===id?{...d,loc:'g',st:0,...to}:d);
+        await request(run,`clan&a=depo&op=item_get&id=${id}&x=${to.x}&y=${to.y}`,expected);
+    }
+    async function put(run,id,to) {
+        const d=run.expected.find(d=>d.id===id);
+        if(!d || d.loc!=='g' || !run.originalIds.has(id) || run.expected.some(d=>d.loc==='c' && pointKey(d)===pointKey(to)))throw Error('Pole docelowe nie jest wolne lub przedmiot nie należy do tej operacji.');
+        await activate(run,tabOf(run,to));
+        await request(run,`clan&a=depo&op=item_put&id=${id}&x=${to.x}&y=${to.y}`,run.expected.map(d=>d.id===id?{...d,loc:'c',...to}:d));
+    }
+    async function sortAll(run,options) {
+        const subjects=run.expected.filter(d=>d.loc==='c'),slots=run.tabs.flatMap(tab=>cells(tab.range));
+        const targets=new Map(ordered(subjects,options).map((d,i)=>[d.id,slots[i]]));
+        for(let guard=0;guard<=subjects.length*3+1;guard++) {
+            assertItems(run);
+            const pending=[...targets].filter(([id,to])=>{const d=run.expected.find(d=>d.id===id);return d.loc!=='c' || pointKey(d)!==pointKey(to)});
+            if(!pending.length)return;
+            const ready=pending.find(([,to])=>!run.expected.some(d=>d.loc==='c' && pointKey(d)===pointKey(to)));
+            if(!ready){const [id]=pending.find(([id])=>run.expected.find(d=>d.id===id).loc==='c') || [];if(!id)throw Error('Nie udało się zaplanować zamiany.');await take(run,id);continue;}
+            const [id,to]=ready,d=run.expected.find(d=>d.id===id);
+            if(d.loc==='c' && tabOf(run,d)===tabOf(run,to)) {
+                await activate(run,tabOf(run,d));await request(run,`clan&a=depo&op=item_move&id=${id}&x=${to.x}&y=${to.y}`,run.expected.map(d=>d.id===id?{...d,...to}:d));
+            } else {if(d.loc==='c')await take(run,id);await put(run,id,to);}
+            onStatus(`Sortowanie zakładek: ${run.requests} ruchów.`);
+        }
+        throw Error('Nie udało się zakończyć sortowania.');
+    }
+    function mergeInfo(d) {
+        let exclusions='Zwój Czerwonego Smoka\nZwój zbiega';try{const saved=GM_getValue('stos-plus:global:v1',{});if(typeof saved?.excludedNames==='string')exclusions=saved.excludedNames}catch{}
+        const name=s=>String(s || '').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pl');
+        if(exclusions.split(/\r?\n/).some(s=>name(s)===name(d.name)))return null;
+        const field=d.stat.amount!==undefined?'amount':d.stat.ammo!==undefined?'ammo':null,amount=Number(d.stat[field]),capacity=Number(d.stat.capacity);
+        if(!field || !d.tpl || !Number.isSafeInteger(amount) || !Number.isSafeInteger(capacity) || amount<=0 || amount>=capacity)return null;
+        const rest=Object.entries(d.stat).filter(([k])=>k!=='amount' && k!=='ammo').map(([k,v])=>[k,String(v)]).sort(([a],[b])=>a.localeCompare(b));
+        return {d,field,amount,capacity,key:JSON.stringify([d.tpl,d.cl,d.name,field,rest])};
+    }
+    async function mergeStacks(run,options) {
+        let count=0;
+        for(let guard=0;guard<2000;guard++) {
+            assertItems(run);
+            const eligible=run.expected.filter(d=>d.loc==='c').map(mergeInfo).filter(Boolean);
+            const source=eligible.sort((a,b)=>a.amount-b.amount).find(a=>(!options.sourceIds || options.sourceIds.includes(a.d.id)) && eligible.some(b=>a.d.id!==b.d.id && a.key===b.key));
+            const target=source && eligible.filter(b=>source.d.id!==b.d.id && source.key===b.key).sort((a,b)=>b.amount-a.amount)[0];
+            if(!source || !target)return count;
+            const from={x:source.d.x,y:source.d.y},to={x:target.d.x,y:target.d.y};
+            onStatus(`Łączenie: ${source.d.name}…`);
+            await take(run,source.d.id);await take(run,target.d.id);
+            const b=run.expected.find(d=>d.id===target.d.id),moved=Math.min(source.amount,target.capacity-target.amount),left=source.amount-moved;
+            const expected=run.expected.flatMap(d=>d.id===source.d.id?left?[{...d,stat:{...d.stat,[source.field]:String(left)}}]:[]:[d.id===target.d.id?{...d,stat:{...d.stat,[target.field]:String(target.amount+moved)}}:d]);
+            await request(run,`moveitem&id=${source.d.id}&st=0&x=${b.x}&y=${b.y}`,expected);
+            await put(run,target.d.id,to);if(left)await put(run,source.d.id,from);count++;
+        }
+        throw Error('Przekroczono limit operacji łączenia.');
+    }
+    async function execute(kind,options) {
+        if(active || disposed)return;
+        let run;
+        try {
+            if(!Number.isInteger(options.delay) || options.delay<0 || options.delay>5000)throw Error('Nieprawidłowa przerwa między ruchami.');
+            const initial=inspect(),free=Number(page.Engine?.heroEquipment?.getFreeSlots?.());
+            if(!Number.isSafeInteger(free) || free<2)throw Error('Potrzebne są dwa wolne pola w zwykłych torbach.');
+            if(typeof page._g!=='function')throw Error('Poczekaj na połączenie z grą.');
+            run={initial,tab:initial.visible,lastTab:initial.visible,tabs:[],expected:[],originalIds:new Set(),delay:options.delay,lastSentAt:-Infinity,requests:0,cancelled:false,inFlight:false};active=run;onBusy(true);
+            await scan(run,options.allTabs===true);
+            if(kind==='sort'){await sortAll(run,options);onStatus(`Zakładki posortowane. Ruchów: ${run.requests}.`);}
+            else {const count=await mergeStacks(run,options);onStatus(count?`Połączono par stosów: ${count}. Przedmioty odłożone do depozytu.`:'Brak pasujących niepełnych stosów do połączenia.');}
+        } catch(error) {
+            if(!disposed){let staged=[];try{staged=bagItems().filter(d=>run?.originalIds.has(d.id)).map(d=>d.name)}catch{}
+                onStatus(`${error.message}${staged.length?' W torbie pozostały: '+staged.join(', ')+'.':''}${run?.inFlight?' Wysłane przeniesienie może jeszcze zostać wykonane. Sprawdź torbę.':''}`);}
+        } finally {if(run && active===run){active=null;onBusy(false);}}
+    }
+    function deposits() {
+        const map=new Map();
+        for(const loc of ['g','c']){const raw=page.Engine?.items?.fetchLocationItems?.(loc);const entries=typeof raw?.entries==='function'?[...raw.entries()]:Object.entries(raw || {});for(const [id,value]of entries){const d=value?.d || value;if(d?.loc===loc)map.set(Number(d.id ?? id),loc);}}
+        const ids=previousLocations?[...map].filter(([id,loc])=>loc==='c' && previousLocations.get(id)==='g').map(([id])=>id):[];previousLocations=map;return ids;
+    }
+    return {sort:options=>execute('sort',options),merge:options=>execute('merge',options),deposits,stop(){if(active)active.cancelled=true},destroy(){disposed=true;if(active)active.cancelled=true},get busy(){return !!active}};
 }
 
 // Controls live in the clan deposit window, next to the native item grid.
@@ -151,7 +346,8 @@ const w=unsafeWindow,doc=w.document,KEY='clan-depo:global:v1',INSTANCE='__gogatk
 if(w.top!==w.self || w[INSTANCE])return;
 const modes=['type','rarity','level','name','amount','value'];
 let saved;try{saved=GM_getValue(KEY,{})}catch{}
-const state={primary:'type',primaryDirection:'asc',secondary:'rarity',secondaryDirection:'asc',delay:100};
+const state={primary:'type',primaryDirection:'asc',secondary:'rarity',secondaryDirection:'asc',delay:100,allTabs:false,autoMerge:false};
+for(const key of ['allTabs','autoMerge'])if(typeof saved?.[key]==='boolean')state[key]=saved[key];
 if(modes.includes(saved?.primary))state.primary=saved.primary;
 else if(modes.includes(saved?.sortBy)){state.primary=saved.sortBy;if(['level','rarity'].includes(saved.sortBy))state.primaryDirection='desc';}
 if(modes.includes(saved?.secondary) || saved?.secondary==='none')state.secondary=saved.secondary;
@@ -174,12 +370,14 @@ style.textContent=`
  #gogatki-clan-depo .clan-options{position:absolute;right:4px;top:100%;z-index:10;min-width:220px;padding:8px;background:var(--cp-panel,#252b31);border:1px solid var(--cp-line,#668298);border-radius:3px;color:var(--cp-text,#ddd);text-align:left}
  #gogatki-clan-depo .clan-options label{display:flex;align-items:center;gap:6px;justify-content:space-between;font-size:11px}
  #gogatki-clan-depo .clan-options input{width:65px;padding:3px;background:var(--cp-bg,#171b20);border:1px solid var(--cp-line,#668298);border-radius:3px}
+ #gogatki-clan-depo .clan-options .clan-check{justify-content:flex-start;margin-top:8px;max-width:275px}
+ #gogatki-clan-depo .clan-options input[type=checkbox]{appearance:auto;accent-color:var(--cp-cyan,#719b35);width:14px;height:14px;flex:none;margin:0;padding:0}
  #gogatki-clan-depo .clan-status{flex:0 0 100%;font-size:11px;text-align:center;overflow-wrap:anywhere;line-height:1.3;color:var(--cp-text,#ddd)}
  `;
 (doc.head||doc.documentElement).append(style);
 function save(){try{GM_setValue(KEY,{...state})}catch{say('Nie udało się zapisać ustawień.')}}
 function say(message){status=message;const node=host?.querySelector('.clan-status');if(node){node.textContent=message;node.hidden=!message}}
-function busy(value){if(!host)return;for(const control of host.querySelectorAll('select,input,.sort-tab,.direction'))control.disabled=value;host.querySelector('.stop').hidden=!value;if(!value)refresh()}
+function busy(value){if(!host)return;for(const control of host.querySelectorAll('select,input,.sort-tab,.merge,.direction'))control.disabled=value;host.querySelector('.stop').hidden=!value;host.querySelector('.sort-tab').hidden=value;host.querySelector('.merge').hidden=value;if(!value){try{sorter.deposits()}catch{}refresh()}}
 const sorter=createClanDepotSorter({page:w,onStatus:say,onBusy:busy});
 const icon=paths=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const button=(cls,label,title)=>`<button type="button" class="bck button small green ${cls}" title="${title}"><span class="background"></span><span class="label">${label}</span></button>`;
@@ -190,8 +388,8 @@ function direction(which){
 }
 function refresh(){
  if(!host || disposed || sorter.busy)return;
- try{const snapshot=sorter.inspect();host.querySelector('.sort-tab').disabled=!snapshot.items.length;host.querySelector('.sort-tab').title=`Sortuj tylko otwartą zakładkę · przedmiotów: ${snapshot.items.length}`}
- catch(error){host.querySelector('.sort-tab').disabled=true;host.querySelector('.sort-tab').title=error.message}
+ try{const snapshot=sorter.inspect();for(const control of host.querySelectorAll('.sort-tab,.merge'))control.disabled=!state.allTabs && !snapshot.items.length;host.querySelector('.sort-tab').title=state.allTabs?'Sortuj wszystkie zakładki przez torbę':`Sortuj tylko otwartą zakładkę · przedmiotów: ${snapshot.items.length}`}
+ catch(error){for(const control of host.querySelectorAll('.sort-tab,.merge')){control.disabled=true;control.title=error.message}}
 }
 function mount(){
  scheduled=null;if(disposed)return;
@@ -201,7 +399,7 @@ function mount(){
  if(sorter.busy)sorter.stop();host?.remove();depot=next;
  host=doc.createElement('div');host.id='gogatki-clan-depo';host.className='filter-section gogatki-clan-sort-section';
  const choices=[['type','Typ'],['rarity','Rzadkość'],['level','Poziom'],['name','Nazwa'],['amount','Ilość'],['value','Wartość']].map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
- host.innerHTML=`<select class="sort-by" aria-label="Pierwsze kryterium sortowania">${choices}</select>${button('direction primary-direction','','Pierwsze kryterium — kierunek')}<select class="sort-secondary" aria-label="Drugie kryterium sortowania"><option value="none">Brak</option>${choices}</select>${button('direction secondary-direction','','Drugie kryterium — kierunek')}${button('sort-tab','Sortuj','Sortuj otwartą zakładkę')}${button('stop','Zatrzymaj','Zatrzymaj sortowanie')}${button('clan-settings',icon('<path d="m10 3-.8 3-2.7 1-2.5-.8-2 3.5L4 12l-2 2.3 2 3.5 2.5-.8 2.7 1 .8 3h4l.8-3 2.7-1 2.5.8 2-3.5-2-2.3 2-2.3-2-3.5-2.5.8-2.7-1L14 3h-4Z"/><circle cx="12" cy="12" r="3"/>'),'Ustawienia sortowania')}<div class="clan-options" hidden><label>Przerwa między ruchami (ms)<input class="move-delay default" type="number" min="0" max="5000" step="1" aria-label="Przerwa między ruchami w milisekundach"></label></div><output class="clan-status" aria-live="polite" hidden></output>`;
+ host.innerHTML=`${button('merge','Połącz','Połącz zgodne stosy przez torbę')}<select class="sort-by" aria-label="Pierwsze kryterium sortowania">${choices}</select>${button('direction primary-direction','','Pierwsze kryterium — kierunek')}<select class="sort-secondary" aria-label="Drugie kryterium sortowania"><option value="none">Brak</option>${choices}</select>${button('direction secondary-direction','','Drugie kryterium — kierunek')}${button('sort-tab','Sortuj','Sortuj otwartą zakładkę')}${button('stop','Zatrzymaj','Zatrzymaj sortowanie')}${button('clan-settings',icon('<path d="m10 3-.8 3-2.7 1-2.5-.8-2 3.5L4 12l-2 2.3 2 3.5 2.5-.8 2.7 1 .8 3h4l.8-3 2.7-1 2.5.8 2-3.5-2-2.3 2-2.3-2-3.5-2.5.8-2.7-1L14 3h-4Z"/><circle cx="12" cy="12" r="3"/>'),'Ustawienia sortowania')}<div class="clan-options" hidden><label>Przerwa między ruchami (ms)<input class="move-delay default" type="number" min="0" max="5000" step="1" aria-label="Przerwa między ruchami w milisekundach"></label><label class="clan-check"><input type="checkbox" class="all-tabs">Wszystkie zakładki (przez torbę)</label><label class="clan-check"><input type="checkbox" class="auto-merge">Łącz automatycznie po wrzuceniu</label></div><output class="clan-status" aria-live="polite" hidden></output>`;
  host.querySelector('.primary-direction').dataset.direction='primary';host.querySelector('.secondary-direction').dataset.direction='secondary';
  host.querySelector('.sort-by').value=state.primary;host.querySelector('.sort-secondary').value=state.secondary;host.querySelector('.move-delay').value=state.delay;
  for(const [selector,key] of [['.sort-by','primary'],['.sort-secondary','secondary']])host.querySelector(selector).addEventListener('change',event=>{state[key]=event.target.value;save()});
@@ -210,6 +408,8 @@ function mount(){
  const settings=host.querySelector('.clan-settings'),options=host.querySelector('.clan-options');settings.setAttribute('aria-expanded','false');settings.setAttribute('aria-label','Ustawienia sortowania');
  settings.addEventListener('click',()=>{options.hidden=!options.hidden;settings.setAttribute('aria-expanded',String(!options.hidden))});
  host.querySelector('.sort-tab').addEventListener('click',()=>{options.hidden=true;settings.setAttribute('aria-expanded','false');sorter.sort({...state})});
+ host.querySelector('.merge').addEventListener('click',()=>{options.hidden=true;settings.setAttribute('aria-expanded','false');sorter.merge({...state})});
+ for(const [selector,key] of [['.all-tabs','allTabs'],['.auto-merge','autoMerge']]){const input=host.querySelector(selector);input.checked=state[key];input.addEventListener('change',()=>{state[key]=input.checked;save();refresh()})}
  host.querySelector('.stop').hidden=!sorter.busy;host.querySelector('.stop').addEventListener('click',()=>sorter.stop());
  for(const type of ['pointerdown','mousedown','contextmenu'])host.addEventListener(type,event=>event.stopPropagation());
  const grid=next.querySelector('.item-section');if(grid)grid.before(host);else next.prepend(host);
@@ -219,7 +419,8 @@ function schedule(){if(!disposed && scheduled===null)scheduled=w.setTimeout(moun
 const observer=new w.MutationObserver(records=>{if(records.some(record=>!host?.contains(record.target) && [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1)))schedule()});
 observer.observe(doc.documentElement,{childList:true,subtree:true});
 const timer=w.setInterval(mount,750);
-function destroy(event){if(disposed || event?.persisted)return;disposed=true;sorter.destroy();observer.disconnect();w.clearInterval(timer);w.clearTimeout(scheduled);host?.remove();style.remove();w.removeEventListener('pagehide',destroy);if(w[INSTANCE]?.destroy===destroy)delete w[INSTANCE]}
-w[INSTANCE]={destroy};w.addEventListener('pagehide',destroy);mount();
+const autoTimer=w.setInterval(()=>{if(!host || disposed || sorter.busy)return;try{const ids=sorter.deposits();if(state.autoMerge && ids.length)sorter.merge({...state,sourceIds:ids})}catch{}},250);
+function destroy(event){if(disposed || event?.persisted)return;disposed=true;sorter.destroy();observer.disconnect();w.clearInterval(timer);w.clearInterval(autoTimer);w.clearTimeout(scheduled);host?.remove();style.remove();w.removeEventListener('pagehide',destroy);if(w[INSTANCE]?.destroy===destroy)delete w[INSTANCE]}
+w[INSTANCE]={destroy,isBagOperationBusy:sorter.isBagOperationBusy};w.addEventListener('pagehide',destroy);mount();
 
 }});

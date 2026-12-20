@@ -17,10 +17,10 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         if (!raw || typeof raw !== 'object') return null;
         const d=raw.itemData || raw.d || raw, id=Number(d.id ?? fallbackId);
         if (!Number.isSafeInteger(id) || id<=0 || d.del) return null;
-        return {id,loc:d.loc,x:coordinate(d.x)?Number(d.x):NaN,y:coordinate(d.y)?Number(d.y):NaN,name:d.name,cl:d.cl,tpl:d.tpl,value:d.value,stat:stats(d.stat)};
+        return {id,loc:d.loc,st:Number(d.st || 0),x:coordinate(d.x)?Number(d.x):NaN,y:coordinate(d.y)?Number(d.y):NaN,name:d.name,cl:d.cl,tpl:d.tpl,value:d.value,stat:stats(d.stat)};
     }
-    const stamp = items => JSON.stringify(items.map(d=>[d.id,d.loc,d.x,d.y,d.name,d.cl,d.tpl,d.value,Object.entries(d.stat).sort(([a],[b])=>a.localeCompare(b))]).sort((a,b)=>a[0]-b[0]));
-    function inspect() {
+    const stamp = items => JSON.stringify(items.map(d=>[d.id,d.loc,d.st,d.x,d.y,d.name,d.cl,d.tpl,d.value,Object.entries(d.stat).map(([k,v])=>[k,String(v)]).sort(([a],[b])=>a.localeCompare(b))]).sort((a,b)=>a[0]-b[0]));
+    function inspect(selectedRange) {
         if (disposed) throw Error('Dodatek został zatrzymany.');
         const engine=page.Engine, depot=engine?.depo;
         if (!engine) throw Error('Depo klanowe+ działa tylko na NI.');
@@ -29,7 +29,7 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         const hero=engine.hero?.d?.id;
         if (!hero) throw Error('Poczekaj na wczytanie postaci.');
         if (typeof depot?.getDepoItemTable!=='function' || typeof depot?.getVisible!=='function' || typeof depot?.getDepoOpenTabs!=='function') throw Error('Poczekaj na dane depozytu.');
-        const visible=depot.getVisible(), raw=depot.getDepoOpenTabs()?.getSlotsDataToFindFirstFreeSlot?.(visible);
+        const visible=depot.getVisible(), raw=selectedRange || depot.getDepoOpenTabs()?.getSlotsDataToFindFirstFreeSlot?.(visible);
         if (!raw || !['xStart','xEnd','yStart','yEnd'].every(k=>coordinate(raw[k]))) throw Error('Nie udało się odczytać wymiarów zakładki.');
         const range=Object.fromEntries(['xStart','xEnd','yStart','yEnd'].map(k=>[k,Number(raw[k])]));
         if (range.xEnd<=range.xStart || range.yEnd<=range.yStart || (range.xEnd-range.xStart)*(range.yEnd-range.yStart)>2000) throw Error('Nieprawidłowe wymiary zakładki.');
@@ -120,7 +120,8 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         }
     }
     async function sort(options) {
-        if(active || disposed)return;
+        if(active || transfers.busy || disposed)return;
+        if(options?.allTabs)return transfers.sort(options);
         let run;
         try {
             const modes=['name','type','level','rarity','amount','value'];
@@ -140,5 +141,6 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
             if(!disposed)onStatus(`${run?`Wykonano ${run.completed} ruchów. `:''}${error.message}${run?.inFlight?' Wysłane przeniesienie może jeszcze zostać wykonane.':''}`);
         } finally {if(run && active===run){active=null;onBusy(false);}}
     }
-    return {inspect,sort,stop(){if(active)active.cancelled=true;},destroy(){disposed=true;if(active)active.cancelled=true;},get busy(){return !!active;}};
+    const transfers=createClanDepotTransfers({page,inspect,item,stamp,ordered,cells,inside,onStatus,onBusy});
+    return {inspect,sort,merge(options){if(!active && !disposed)return transfers.merge(options)},deposits:transfers.deposits,isBagOperationBusy:()=>transfers.busy,stop(){if(active)active.cancelled=true;transfers.stop()},destroy(){disposed=true;if(active)active.cancelled=true;transfers.destroy()},get busy(){return !!active || transfers.busy;}};
 }
