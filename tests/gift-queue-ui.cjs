@@ -98,6 +98,13 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
   await page.evaluate(()=>{window.name='margonem-game-window';});
   const tile=page.locator('#standalone-free-gift');await tile.waitFor();
   await page.waitForFunction(()=>document.getElementById('standalone-free-gift')?.dataset.reward==='true');
+  if(!standalone){
+   const rewardStyle=await tile.evaluate(node=>{
+    const box=node.getBoundingClientRect(),svg=node.querySelector('svg');
+    return{width:box.width,height:box.height,icon:svg.getBoundingClientRect().width,animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor};
+   });
+   assert.deepEqual(rewardStyle,{width:42,height:42,icon:24,animation:'gogatki-gift-pulse',border:'rgb(102, 130, 152)'},'Reward keeps its enlarged animated tile');
+  }
   if(standalone){
    assert.equal(await page.locator('#gogatek-panel').count(),0,'no Gogatki panel');
    assert.equal(await page.evaluate(()=>typeof window.GogatkiRuntime),'undefined','registry is private');
@@ -128,6 +135,17 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
   await page.waitForURL('https://alpha.margonem.pl/**');
   await page.waitForFunction(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null)?.running===false);
   const run=await page.evaluate(()=>GM_getValue('gogatki:gift:queue:v1:pl:123:run',null));
+  if(!standalone){
+   await page.waitForFunction(()=>document.getElementById('standalone-free-gift')?.dataset.reward==='false');
+   await page.mouse.move(0,0);
+   const idleStyle=await tile.evaluate(node=>{
+    const box=node.getBoundingClientRect(),button=node.querySelector('button'),svg=button.querySelector('svg');
+    return{width:box.width,height:box.height,icon:svg.getBoundingClientRect().width,color:getComputedStyle(svg).color,opacity:getComputedStyle(button).opacity,background:getComputedStyle(node).backgroundColor,header:getComputedStyle(node.querySelector('header')).backgroundColor,button:getComputedStyle(button).backgroundColor,border:getComputedStyle(node).borderTopColor,shadow:getComputedStyle(node).boxShadow,disabled:button.disabled};
+   });
+   assert.deepEqual(idleStyle,{width:28,height:28,icon:18,color:'rgb(18, 201, 189)',opacity:'1',background:'rgba(0, 0, 0, 0)',header:'rgba(0, 0, 0, 0)',button:'rgba(0, 0, 0, 0)',border:'rgba(0, 0, 0, 0)',shadow:'none',disabled:true},'Idle Gift matches other dock icons without enabling empty claims');
+   await tile.hover();
+   assert.equal(await tile.locator('button').evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(255, 255, 255, 0.05)','Idle hover matches dock buttons');
+  }
   assert.equal(await page.evaluate(()=>window.name),'margonem-game-window','original window name restored after queue');
   assert.equal(run.results.length,2);assert.equal(run.results.reduce((n,r)=>n+r.promotionsClaimed,0),4);
   assert.equal(run.results.every(r=>r.result==='odebrano'),true);
