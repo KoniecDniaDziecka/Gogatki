@@ -28,7 +28,7 @@ async function fixture(browser,options={}){
   window.installDock=()=>new Function('GogatkiDockRuntime','unsafeWindow','GM_getValue','GM_setValue',dock)({register:d=>window.__gogatkiTileDock=d.create()},window,GM_getValue,GM_setValue);
   install();
  },{source,dock,options});
- const host=page.locator('#gogatki-backpack'),gear=host.getByRole('button',{name:'Opcje Plecaka'});
+ const host=page.locator('#gogatki-backpack'),gear=host.getByRole('button',{name:'Opcje Backpack'});
  const open=async()=>{if(await host.locator('.panel').evaluate(e=>e.classList.contains('collapsed')))await gear.click()};
  const ready=async()=>{await host.locator('.native-settings .button').first().waitFor({state:'attached'});await open()};
  return{page,host,gear,open,ready,errors,requests,async done(){await page.evaluate(()=>window.__gogatkiBackpack?.destroy());assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await page.close()}};
@@ -83,7 +83,7 @@ if(require.main===module)(async()=>{
   await page.evaluate(()=>install());assert.equal(await host.count(),1);
   await gear.dispatchEvent('contextmenu');await page.evaluate(()=>installDock());
   await page.waitForFunction(()=>__gogatkiTileDock?.isDocked(document.getElementById('gogatki-backpack')));
-  const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Plecak/});assert.equal(await tile.count(),1);
+  const tile=page.locator('#gogatki-tile-dock').getByRole('button',{name:/Backpack/});assert.equal(await tile.count(),1);
   await tile.click();assert.equal(await host.getByRole('button',{name:'Sortuj',exact:true}).isVisible(),true);await tile.click();
   await page.evaluate(()=>{const frame=stats.frames.find(f=>f.id==='ml-backpack-panel');frame.style.display='block';document.body.append(frame)});
   await page.waitForFunction(()=>!document.getElementById('gogatki-backpack').shadowRoot.querySelector('.panel').classList.contains('collapsed'));
@@ -104,6 +104,6 @@ if(require.main===module)(async()=>{
   await f.done();
   const si=await fixture(browser,{si:true});await si.open();assert.match(await si.host.locator('.notice').textContent(),/NI/);
   await si.page.evaluate(()=>{window.Engine=makeEngine();window.originalMenu=Engine.interface.showPopupMenu});await si.ready();assert.equal(await si.host.locator('.menu-option').count(),4);await si.done();
-  console.log('PASS Plecak: native panels, global settings, sorting menus, empty operations, confirmed item request, defaults, isolated widgets, foreign ownership, dock, cached windows, restart, late NI/SI and cleanup.');
+  console.log('PASS Backpack: native panels, global settings, sorting menus, empty operations, confirmed item request, defaults, isolated widgets, foreign ownership, dock, cached windows, restart, late NI/SI and cleanup.');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

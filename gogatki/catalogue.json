@@ -3,9 +3,9 @@
   "modules": [
     {
       "id": "backpack",
-      "name": "Plecak",
+      "name": "Backpack",
       "description": "Sortowanie i operacje na przedmiotach w torbach (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.0&ui=classic1"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.1&ui=classic1"
     },
     {
       "id": "dymek-plus",

@@ -1,8 +1,8 @@
-// Plecak 1.0.0 — Gogatki integration of MargoLab backpack.
+// Backpack 1.0.1 — Gogatki integration of MargoLab backpack.
 // Original local backpack 04e0662f9f3de470 is preserved unchanged.
-GogatkiRuntime.register({id:'backpack',name:'Plecak',description:'Sortowanie i operacje na przedmiotach w torbach (NI).',start(){
+GogatkiRuntime.register({id:'backpack',name:'Backpack',description:'Sortowanie i operacje na przedmiotach w torbach (NI).',start(){
 'use strict';
-// Plecak adapter. The Margolab backpack engine is embedded unchanged by the builder.
+// Backpack adapter. The Margolab backpack engine is embedded unchanged by the builder.
 const w = unsafeWindow, doc = w.document, INSTANCE = '__gogatkiBackpack';
 if (w.top !== w.self || w[INSTANCE]) return;
 const KEY = 'backpack:global:v1', ENGINE_KEY = 'backpack:engine:v1';
@@ -139,7 +139,7 @@ root.innerHTML=`<style>
  .option-container{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:6px;margin:6px 0}.option-description{min-width:0;font-size:11px}.button-content,.menu-option{font-size:11px;overflow-wrap:anywhere}.menu{position:relative;min-width:0}.menu .button{width:100%;padding-right:18px}.dropdown-menu{position:absolute;right:7px;top:50%;transform:translateY(-50%)}.menu-arrow{width:6px;height:6px;border:solid #12c9bd;border-width:0 1px 1px 0;transform:rotate(45deg)}
  .info-icon:after{content:'i';display:inline-grid;place-items:center;width:12px;height:12px;border:1px solid #668298;border-radius:50%;font:9px Arial,sans-serif;color:#12c9bd}.configuration{margin-top:9px;border-top:1px solid #668298;padding-top:7px}.configuration summary{color:#12c9bd;cursor:pointer}.configuration .option-container{grid-template-columns:1fr;gap:4px}.ni-input input{width:100%;min-width:0;padding:5px;border:1px solid #668298;border-radius:3px;background:#252b31;color:#c7d0d9}.clear-cross{display:none}
  .collapsed{width:var(--tile);height:var(--tile)}.collapsed header,.collapsed .gear{width:100%;height:100%}.collapsed strong,.collapsed main{display:none}
- </style><section class="panel"><header><strong>Plecak</strong><button class="gear" type="button" title="LPM: rozwiń lub zwiń · PPM: zwiń" aria-label="Opcje Plecaka"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M6 5h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><path d="M8 12h8v6H8zM8 8h8M2 9v8m20-8v8"/></svg></button></header>
+ </style><section class="panel"><header><strong>Backpack</strong><button class="gear" type="button" title="LPM: rozwiń lub zwiń · PPM: zwiń" aria-label="Opcje Backpack"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5V4a3 3 0 0 1 6 0v1M5 11a7 7 0 0 1 14 0v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9Z"/><path d="M5 11h14M10 11v2h4v-2"/><rect x="8" y="16" width="8" height="4" rx="1"/></svg></button></header>
  <main><p class="notice" role="status">Uruchamianie…</p><div class="native-settings"></div><details class="configuration" hidden><summary>Opcje</summary><div class="native-configuration"></div></details></main></section>`;
 const panel=root.querySelector('.panel'),gear=root.querySelector('.gear'),notice=root.querySelector('.notice');
 function render(){
@@ -160,7 +160,7 @@ header.addEventListener('pointermove',event=>{if(!drag)return;state.right=drag.r
 function endDrag(){if(drag){drag=null;save()}}
 for(const name of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(name,endDrag);
 function status(){
- notice.textContent=!w.Engine?'Plecak działa na NI.':!entry?'Oczekiwanie na gotowość gry…':'';
+ notice.textContent=!w.Engine?'Backpack działa na NI.':!entry?'Oczekiwanie na gotowość gry…':'';
  notice.hidden=!notice.textContent;
 }
 function open(){state.collapsed=false;render();save()}
@@ -203,10 +203,10 @@ function initialize(){
  entry=reference;originalPanelClick=entry.onClick;
  runEngine(()=>{if(!entry.toggle.get())entry.toggle.set(true);originalPanelClick.call(entry)});
  nativePanel=ownedFrame('ml-backpack-panel');
- if(!nativePanel?.querySelector('.lf-content .button'))throw Error('Nie udało się odczytać panelu Plecaka.');
+ if(!nativePanel?.querySelector('.lf-content .button'))throw Error('Nie udało się odczytać panelu Backpack.');
  runEngine(()=>nativePanel.querySelector('.settings-button')?.click());
  const configuration=ownedFrame('ml-backpack-settings');
- if(!configuration?.querySelector('.lf-content input'))throw Error('Nie udało się odczytać ustawień Plecaka.');
+ if(!configuration?.querySelector('.lf-content input'))throw Error('Nie udało się odczytać ustawień Backpack.');
  receiveFrame(configuration);receiveFrame(nativePanel);
  entry.onClick=open;
  const observer=new EngineObserver(records=>{for(const record of records)for(const node of record.addedNodes){if(node instanceof w.Element){prepareMenu(node);if(/^ml-backpack-(panel|settings)$/.test(node.id)&&node.isConnected)receiveFrame(node,true);for(const frame of node.querySelectorAll('#ml-backpack-panel,#ml-backpack-settings'))if(frame.isConnected)receiveFrame(frame,true)}}});
@@ -230,7 +230,7 @@ w[INSTANCE]={destroy};doc.body.append(host);render();save();
 try{
  initialize();status();
  timer=w.setInterval(()=>{try{initialize();status()}catch(error){notice.hidden=false;notice.textContent=error.message}},1000);
-}catch(error){notice.hidden=false;notice.textContent=error.message;console.warn('[Plecak]',error)}
+}catch(error){notice.hidden=false;notice.textContent=error.message;console.warn('[Backpack]',error)}
 w.addEventListener('resize',render);w.addEventListener('pagehide',destroy);
 
 function launchReference(window,unsafeWindow,document,GM_getValue,GM_setValue,localStorage,MutationObserver,setTimeout,setInterval,requestAnimationFrame,API,Engine,getEngine,_g){
