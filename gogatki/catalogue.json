@@ -29,7 +29,7 @@
       "id": "clan-depo",
       "name": "Depo klanowe+",
       "description": "Sortowanie otwartej zakładki depozytu klanowego (NI).",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/clan-depo.js?v=1.0.0&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/clan-depo.js?v=1.1.0"
     },
     {
       "id": "blogo-plus",

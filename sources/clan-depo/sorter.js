@@ -17,9 +17,9 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         if (!raw || typeof raw !== 'object') return null;
         const d=raw.itemData || raw.d || raw, id=Number(d.id ?? fallbackId);
         if (!Number.isSafeInteger(id) || id<=0 || d.del) return null;
-        return {id,loc:d.loc,x:coordinate(d.x)?Number(d.x):NaN,y:coordinate(d.y)?Number(d.y):NaN,name:d.name,cl:d.cl,tpl:d.tpl,stat:stats(d.stat)};
+        return {id,loc:d.loc,x:coordinate(d.x)?Number(d.x):NaN,y:coordinate(d.y)?Number(d.y):NaN,name:d.name,cl:d.cl,tpl:d.tpl,value:d.value,stat:stats(d.stat)};
     }
-    const stamp = items => JSON.stringify(items.map(d=>[d.id,d.loc,d.x,d.y,d.name,d.cl,d.tpl,Object.entries(d.stat).sort(([a],[b])=>a.localeCompare(b))]).sort((a,b)=>a[0]-b[0]));
+    const stamp = items => JSON.stringify(items.map(d=>[d.id,d.loc,d.x,d.y,d.name,d.cl,d.tpl,d.value,Object.entries(d.stat).sort(([a],[b])=>a.localeCompare(b))]).sort((a,b)=>a[0]-b[0]));
     function inspect() {
         if (disposed) throw Error('Dodatek został zatrzymany.');
         const engine=page.Engine, depot=engine?.depo;
@@ -37,10 +37,10 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         if (!table || typeof table!=='object') throw Error('Niepełne dane depozytu. Otwórz zakładkę ponownie.');
         const known=new Map();
         let fetched;try{fetched=engine.items?.fetchLocationItems?.('c')}catch{}
-        for (const [id,value] of entries(fetched)) {const d=item(value,id);if(d?.loc==='c')known.set(d.id,d);}
+        for (const [id,value] of entries(fetched)) {const raw=value?.d || value;if(raw?.loc!=='c' || !inside(raw,range))continue;const d=item(value,id);if(d)known.set(d.id,d);}
         // The native window can retain nodes belonging to other loaded tabs.
         for (const node of windowNode.querySelectorAll('.item')) {
-            let d;try {d=item(page.jQuery?.(node)?.data?.('item'));} catch {}
+            let d;try {const raw=page.jQuery?.(node)?.data?.('item');if(raw?.loc==='c' && inside(raw,range))d=item(raw);} catch {}
             if (d?.loc==='c' && !known.has(d.id)) known.set(d.id,d);
         }
         const items=[], ids=new Set();
@@ -60,16 +60,17 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         const clan=engine.hero?.d?.clan;
         return {engine,depot,windowNode,hero:String(hero),clan:JSON.stringify(clan && typeof clan==='object' ? [clan.id,clan.name] : clan ?? ''),visible,range,items};
     }
-    function ordered(items, mode) {
+    function ordered(items, options) {
         const compare=new Intl.Collator('pl',{numeric:true,sensitivity:'base'}).compare;
         const rarities={common:1,unique:2,heroic:3,upgraded:4,legendary:5}, num=n=>Number.isFinite(Number(n))?Number(n):0;
-        return [...items].sort((a,b)=>{
-            const primary=mode==='type'?num(a.cl)-num(b.cl):mode==='level'?num(b.stat.lvl)-num(a.stat.lvl):mode==='rarity'?(rarities[b.stat.rarity]||0)-(rarities[a.stat.rarity]||0):0;
-            return primary || compare(a.name,b.name) || num(b.stat.lvl)-num(a.stat.lvl) || a.y-b.y || a.x-b.x || a.id-b.id;
-        });
+        function criterion(a,b,mode,direction) {
+            const value=mode==='type'?num(a.cl)-num(b.cl):mode==='level'?num(a.stat.lvl)-num(b.stat.lvl):mode==='rarity'?(rarities[a.stat.rarity]||0)-(rarities[b.stat.rarity]||0):mode==='amount'?num(a.stat.amount ?? a.stat.ammo ?? 1)-num(b.stat.amount ?? b.stat.ammo ?? 1):mode==='value'?num(a.value)-num(b.value):mode==='name'?compare(a.name,b.name):0;
+            return direction==='desc'?-value:value;
+        }
+        return [...items].sort((a,b)=>criterion(a,b,options.primary,options.primaryDirection) || criterion(a,b,options.secondary,options.secondaryDirection) || compare(a.name,b.name) || a.y-b.y || a.x-b.x || a.id-b.id);
     }
-    function plan(snapshot, mode) {
-        const slots=cells(snapshot.range), sorted=ordered(snapshot.items,mode);
+    function plan(snapshot, options) {
+        const slots=cells(snapshot.range), sorted=ordered(snapshot.items,options);
         const targets=new Map(sorted.map((d,i)=>[d.id,slots[i]]));
         const positions=new Map(snapshot.items.map(d=>[d.id,{x:d.x,y:d.y}]));
         const occupied=new Map(snapshot.items.map(d=>[key(d),d.id]));
@@ -104,6 +105,7 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
         const beforeStamp=stamp(run.expected), afterStamp=stamp(expected);
         let error=null;
         run.inFlight=true;
+        run.lastSentAt=page.performance.now();
         page._g(`clan&a=depo&op=item_move&id=${step.id}&x=${step.to.x}&y=${step.to.y}`, response=>{
             if(response && (response.error || /^(?:error|err|fail)$/i.test(String(response.e)))) error=Error('Gra odrzuciła przeniesienie. Sprawdź uprawnienia do depozytu.');
         });
@@ -114,22 +116,24 @@ function createClanDepotSorter({page, onStatus, onBusy}) {
             if(actual===afterStamp){run.expected=expected;run.inFlight=false;return;}
             if(actual!==beforeStamp)throw Error('Zawartość zakładki zmieniła się podczas przenoszenia. Sortowanie zatrzymane.');
             if(Date.now()>=deadline)throw Error('Brak potwierdzenia przeniesienia. Żądanie nie będzie ponawiane.');
-            await sleep(100);
+            await sleep(20);
         }
     }
-    async function sort(mode) {
+    async function sort(options) {
         if(active || disposed)return;
         let run;
         try {
-            if(!['name','type','level','rarity'].includes(mode))throw Error('Wybierz sposób sortowania.');
-            const initial=inspect(), steps=plan(initial,mode);
+            const modes=['name','type','level','rarity','amount','value'];
+            if(!options || !modes.includes(options.primary) || options.secondary!=='none' && !modes.includes(options.secondary) || !['asc','desc'].includes(options.primaryDirection) || !['asc','desc'].includes(options.secondaryDirection) || !Number.isInteger(options.delay) || options.delay<0 || options.delay>5000)throw Error('Nieprawidłowe ustawienia sortowania.');
+            options={...options};
+            const initial=inspect(), steps=plan(initial,options);
             if(!steps.length){onStatus(initial.items.length?'Przedmioty są już posortowane.':'Zakładka jest pusta.');return;}
             if(typeof page._g!=='function')throw Error('Poczekaj na połączenie z grą.');
             run={initial,expected:initial.items,completed:0,cancelled:false,inFlight:false};active=run;onBusy(true);
             for(const step of steps) {
                 onStatus(`Sortowanie: ${run.completed}/${steps.length} ruchów.`);
                 await move(step,run);run.completed++;
-                if(run.completed<steps.length)await sleep(300);
+                if(run.completed<steps.length){const pause=options.delay-(page.performance.now()-run.lastSentAt);if(pause>0)await sleep(pause);}
             }
             onStatus(`Zakładka posortowana. Ruchów: ${run.completed}.`);
         } catch(error) {
