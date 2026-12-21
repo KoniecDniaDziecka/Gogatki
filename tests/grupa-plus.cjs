@@ -29,10 +29,10 @@ eq(JSON.stringify(api.groupPacketMembers({ members: { 1: { commander: '1' } } })
 for (const members of [[], [{ id: '1', leader: true }, { id: '9', leader: false }]]) {
   const f = unitFixture(); f.game.members = members;
   f.game.players = [{ id: 2, relation: 2 }, { id: 3, relation: 4 }, { id: 4, relation: 5 }];
-  f.tick(); f.advance(1500); f.advance(1500);
-  eq(f.requests, ['2', '3', '4'], 'Solo and commander invite all selected friendly relations');
-  f.advance(6999); eq(f.requests.length, 3, 'Do not retry earlier than ten seconds');
-  f.advance(1); f.advance(1500); f.advance(1500);
+  f.tick();
+  eq(f.requests, ['2', '3', '4'], 'Solo and commander invite everyone in one QuickGroup-style batch');
+  f.advance(2999); eq(f.requests.length, 3, 'Do not retry earlier than three seconds');
+  f.advance(1);
   eq(f.requests, ['2', '3', '4', '2', '3', '4'], 'Repeat invitations for players still visible and not in the group');
 }
 for (const patch of [
@@ -54,15 +54,16 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
   eq(f.requests, [], 'Only eligible visible players can be invited');
 }
 {
-  const f = unitFixture(); f.game.players = [{ id: 2, relation: 2 }, { id: 3, relation: 2 }];
-  f.tick(); f.tick(); f.advance(1499); eq(f.requests, ['2'], 'Invites are paced, not flooded');
+  const f = unitFixture(); f.game.players = [{ id: 2, relation: 2 }];
+  f.tick(); f.tick(); f.advance(1499); eq(f.requests, ['2'], 'The same player is not duplicated between retry rounds');
   f.game.members = [{ id: '1', leader: false }, { id: '9', leader: true }];
   f.advance(1); eq(f.requests, ['2'], 'Leadership is checked again for every invitation');
   f.game.members = [{ id: '1', leader: true }, { id: '3', leader: false }];
+  f.game.players.push({ id: 3, relation: 2 });
   f.tick(); eq(f.requests, ['2'], 'Current party members are skipped');
   f.game.players = []; f.tick(); f.game.players = [{ id: 2, relation: 2 }]; f.tick();
   eq(f.requests, ['2'], 'Disappearance and immediate reappearance do not spam invitations');
-  f.advance(10000); eq(f.requests, ['2', '2'], 'A later new encounter can be invited again');
+  f.advance(3000); eq(f.requests, ['2', '2'], 'A later new encounter can be invited again');
   f.game.map = '2'; f.tick(); eq(f.requests.length, 2, 'Changing maps does not bypass the cooldown');
   f.game.character = 'a:7'; f.game.hero = '7'; f.game.members = []; f.tick();
   eq(f.requests.length, 3, 'A different character has independent invitation history');
@@ -75,10 +76,29 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
 }
 {
   const f = unitFixture(); f.game.players = Array.from({ length: 10 }, (_, i) => ({ id: i + 2, relation: 2 }));
-  f.tick(); for (let i = 1; i < 10; i++) f.advance(1500);
-  eq(new Set(f.requests).size, 10, 'Retries never starve players who have not yet been invited');
+  f.tick();
+  eq(f.requests.length, 10, 'Ten eligible players are invited in the same round');
+  eq(new Set(f.requests).size, 10, 'Every eligible player is invited exactly once');
   f.game.members = [{ id: '1', leader: true }, ...f.requests.map(id => ({ id, leader: false }))];
   f.advance(10000); eq(f.requests.length, 10, 'Accepted invitations are not retried');
+}
+for (const mutation of ['active', 'ready', 'unknown', 'leader', 'full', 'battle', 'character', 'gone', 'relation', 'party']) {
+  const f = unitFixture(); f.game.players = [{ id: 2, relation: 2 }, { id: 3, relation: 4 }];
+  const sent = [];
+  const controller = api.createGroupController({ snapshot: () => f.game, now: () => 0, report() {}, send(id) {
+    sent.push(id); controller.tick();
+    if (mutation === 'active') f.game.active = false;
+    if (mutation === 'ready') f.game.ready = false;
+    if (mutation === 'unknown') f.game.members = null;
+    if (mutation === 'leader') f.game.members = [{ id: '1', leader: false }, { id: '9', leader: true }];
+    if (mutation === 'full') f.game.members = Array.from({ length: 10 }, (_, i) => ({ id: String(i + 1), leader: i === 0 }));
+    if (mutation === 'battle') f.game.inBattle = true;
+    if (mutation === 'character') f.game.character = 'a:99';
+    if (mutation === 'gone') f.game.players.pop();
+    if (mutation === 'relation') f.game.clan = false;
+    if (mutation === 'party') f.game.players[1].party = 1;
+  } });
+  controller.tick(); eq(sent, ['2'], 'Recheck ' + mutation + ' between invitations, including reentrant callbacks');
 }
 
 (async () => {
@@ -111,6 +131,12 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
         else g.party = members || {};
       };
       window._g = (query, callback) => { requests.push(query); callback?.({ ok: 1 }); };
+      window.acceptInvited = () => {
+        for (const query of requests) {
+          const player = players[new URLSearchParams(query).get('id')];
+          if (player) player.party = 1;
+        }
+      };
       const intervals = new Map(); let serial = 0;
       window.setInterval = callback => { intervals.set(++serial, callback); return serial; };
       window.clearInterval = id => intervals.delete(id);
@@ -134,9 +160,10 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
         players[2] = { id: 2, nick: 'Friend', relation: '2', party: 0 };
         players[3] = { id: 3, nick: 'Clan', relation: 4 };
         players[4] = { id: 4, nick: 'Ally', relation: 5 };
-        advance(0); advance(1500); advance(1500);
+        advance(0);
       });
       eq(await page.evaluate(() => requests), ['party&a=inv&id=2', 'party&a=inv&id=3', 'party&a=inv&id=4'], 'NI/SI send the verified public invite request');
+      await page.evaluate(() => acceptInvited());
       await page.evaluate(() => {
         players[5] = { id: 5, relation: 2 };
         setParty({ 1: { leader: '0', r: '0' }, 9: { leader: '1', r: '1' } }); advance(5000);
@@ -144,6 +171,7 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
       eq(await page.evaluate(() => requests.length), 3, 'Regular group members never invite');
       await page.evaluate(() => { setParty({ 1: { leader: '1', r: '1' } }); advance(0); });
       eq(await page.evaluate(() => requests.at(-1)), 'party&a=inv&id=5', 'Commander role resumes inviting');
+      await page.evaluate(() => acceptInvited());
       await button.click({ button: 'right' });
       await page.waitForFunction(() => document.querySelector('[data-gogatki-dock-item="gogatki-grupa-plus"]').dataset.active === 'false');
       eq(await button.evaluate(node => getComputedStyle(node).color), 'rgb(116, 131, 141)', 'Disabled dock icon is dim even when its window is open');
@@ -151,12 +179,14 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
       eq(await page.evaluate(() => requests.length), 4, 'PPM disables invitations');
       await button.click({ button: 'right' });
       eq(await page.evaluate(() => requests.at(-1)), 'party&a=inv&id=6');
+      await page.evaluate(() => acceptInvited());
       // The native X must minimize, rather than activating the PPM switch.
       await page.locator('#gogatki-grupa-plus .close').click();
       await page.waitForFunction(() => document.getElementById('gogatki-grupa-plus').dataset.compact === 'true');
       eq(await page.evaluate(() => store['grupa-plus:global:v1'].active), true, 'Closing a window does not turn off automation');
       await page.evaluate(() => { players[7] = { id: 7, relation: 5 }; advance(1500); });
       eq(await page.evaluate(() => requests.at(-1)), 'party&a=inv&id=7', 'Invites continue while docked');
+      await page.evaluate(() => acceptInvited());
       await button.click();
       await page.waitForFunction(() => document.getElementById('gogatki-grupa-plus').dataset.compact === 'false');
       await page.locator('[data-key="allies"]').uncheck();
@@ -197,11 +227,11 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
         // NI keeps a permanent party manager with undefined/null members when solo.
         if (window.Engine) Engine.party = { getMembers: () => undefined };
         players[2] = { id: 2, relation: 2 };
-        advance(0); advance(9999);
+        advance(0); advance(2999);
       });
       eq(await retries.evaluate(() => requests.length), 1, 'A permanent empty NI manager is not unknown party data');
       await retries.evaluate(() => { advance(1); });
-      eq(await retries.evaluate(() => requests.length), 2, 'Visible players are invited again after ten seconds');
+      eq(await retries.evaluate(() => requests.length), 2, 'Visible players are invited again after three seconds');
       await retries.evaluate(() => {
         consumeParty = true;
         window.parseResult = parseGame({ party: { members: { 1: { commander: '0' }, 9: { commander: '1' } } } });
@@ -241,6 +271,31 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
       await retries.evaluate(() => window.dispatchEvent(new Event('pagehide')));
       eq(await retries.evaluate(() => (window.Engine?.communication.parseJSON || window.parseInput) === nativeParser), true, 'Cleanup restores the current native parser');
       await done(retries);
+
+      const batch = await fixture(ni);
+      await batch.evaluate(() => {
+        players[2] = { id: 2, relation: 2 }; players[3] = { id: 3, relation: 4 }; players[4] = { id: 4, relation: 5 };
+        advance(0);
+      });
+      eq(await batch.evaluate(() => requests.length), 3, 'Browser sends the entire batch in one poll');
+      await batch.evaluate(() => { advance(2999); });
+      eq(await batch.evaluate(() => requests.length), 3, 'No early retry within three seconds');
+      await batch.evaluate(() => { advance(1); });
+      eq(await batch.evaluate(() => requests.length), 6, 'The entire pending batch retries at three seconds');
+      await batch.evaluate(() => {
+        parseGame({ party: { members: { 1: { commander: 1 }, 2: { commander: 0 } } } });
+        advance(3000);
+      });
+      eq(await batch.evaluate(() => requests.slice(6)), ['party&a=inv&id=3', 'party&a=inv&id=4'], 'Accepted players are excluded from later batches');
+      await batch.evaluate(() => {
+        window._g = query => {
+          requests.push(query);
+          parseGame({ party: { members: { 1: { commander: 0 }, 9: { commander: 1 } } } });
+        };
+        advance(3000);
+      });
+      eq(await batch.evaluate(() => requests.length), 9, 'Losing command in a response stops the remainder of the batch');
+      await done(batch);
     }
     console.log('Grupa+: ' + checks + ' checks passed (leadership, NI/SI, filters, pacing, cooldown, dock, native windows, global persistence and cleanup).');
   } finally { await browser.close(); }
