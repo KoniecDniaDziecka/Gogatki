@@ -19,7 +19,11 @@ const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/ulepa.js
             window.makeItem = (id, patch = {}) => ({ id: String(id), cl: 1, st: 0, loc: 'g', name: 'Ingredient ' + id, stat: 'lvl=100;rarity=common', ...patch });
             for (let id = 1; id <= 26; id++) inventory[id] = makeItem(id);
             inventory[1000] = makeItem(1000, { name: 'Target', stat: 'lvl=100;rarity=legendary;enhancement_upgrade_lvl=4' });
-            localStorage.setItem('standalone-fullmetal-v1:ulepa.test:7', JSON.stringify({ target: '1000', mode: options.mode || 'enhancement' }));
+            localStorage.setItem('standalone-fullmetal-v1:ulepa.test:7', JSON.stringify({ target: '1000', mode: options.mode || 'enhancement', autoScan: !!options.autoScan }));
+            window.now = 1000000;
+            Date.now = () => now;
+            const randoms = [...(options.randoms || [0])]; let randomIndex = 0;
+            Math.random = () => randoms[(randomIndex++) % randoms.length];
             window.fighting = false;
             window.locks = new Set();
             const lock = { check: key => key === 'battle' ? fighting : locks.has(key), add: key => locks.add(key), remove: key => locks.delete(key) };
@@ -73,6 +77,12 @@ const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/ulepa.js
             [...intervals.values()][0]();
             window.tick = async () => { for (const callback of [...intervals.values()]) await callback(); };
             window.el = selector => document.querySelector('#standalone-fullmetal ' + selector);
+            window.change = (selector, value) => {
+                const input = el(selector);
+                if (input.type === 'checkbox') input.checked = value; else input.value = value;
+                input.dispatchEvent(new Event('change'));
+            };
+            window.advance = async milliseconds => { now += milliseconds; await tick(); };
             window.manual = async () => { el('[data-scan]').click(); await el('[data-run]').onclick(); };
             window.operations = () => requests.filter(query => query.startsWith('enhancement&action=progress') || query.startsWith('salvager&action=salvage'));
         }, { source, ni, options });
@@ -177,6 +187,110 @@ const source = fs.readFileSync(path.join(__dirname, '../gogatki/modules/ulepa.js
         await automatic.evaluate(async () => { fighting = false; await tick(); });
         assert.equal(await automatic.evaluate(() => operations().length), 2, 'Automatically buffered loot also resumes after battle');
         checks++; await done(automatic);
-        console.log('Ulepa battle resume: ' + checks + ' checks passed (NI/SI, fresh inventory, cancellation, limits, rejection, timeout, salvage, automatic loot).');
+
+        for (const ni of [true, false]) {
+            const optIn = await fixture(ni, { interrupt: 'none', randoms: [0, 0.999999, 0.5] });
+            assert.equal(await optIn.locator('[data-auto-scan]').isChecked(), false, 'Bag scanning is opt-in');
+            await optIn.evaluate(async () => { await advance(120000); });
+            assert.equal(await optIn.evaluate(() => operations().length), 0);
+            await optIn.evaluate(async () => {
+                for (let id = 1; id <= 26; id++) delete inventory[id];
+                change('[data-auto-scan]', true);
+                await advance(29999);
+            });
+            assert.equal(await optIn.evaluate(() => operations().length), 0, 'No immediate run on enable');
+            await optIn.evaluate(async () => {
+                // New bag items, not just newly looted items, are considered at scan time.
+                inventory[90] = makeItem(90);
+                inventory[91] = makeItem(91, { stat: 'lvl=100;rarity=common;soulbound' });
+                inventory[92] = makeItem(92, { stat: 'lvl=100;rarity=heroic' });
+                inventory[93] = makeItem(93, { st: 1 });
+                inventory[94] = makeItem(94, { loc: 'd' });
+                inventory[95] = makeItem(95, { name: 'Excluded' });
+                // Keep the scan deadline; saved filters were chosen before enabling.
+                const blackList = el('[data-blacklist]');
+                blackList.value = 'Excluded'; blackList.dispatchEvent(new Event('change'));
+                await advance(59999);
+            });
+            assert.equal(await optIn.evaluate(() => operations().length), 0, 'Changing filters schedules a fresh delay');
+            await optIn.evaluate(async () => { await advance(1); await Promise.all([tick(), tick()]); });
+            assert.equal(await optIn.evaluate(() => operations().length), 1, 'Simultaneous ticks never duplicate a scan');
+            assert.equal(await optIn.evaluate(() => new URLSearchParams(operations()[0]).get('ingredients')), '90', 'Existing protection and filters are preserved');
+            await optIn.evaluate(async () => {
+                inventory[96] = makeItem(96);
+                el('[data-min]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+                await advance(44999);
+            });
+            assert.equal(await optIn.evaluate(() => operations().length), 1, 'A new random delay is chosen for every scan');
+            await optIn.evaluate(async () => { await advance(1); });
+            assert.equal(await optIn.evaluate(() => operations().length), 2, 'Collapsed windows keep scanning');
+            assert.equal(await optIn.evaluate(() => JSON.parse(localStorage.getItem('standalone-fullmetal-v1:ulepa.test:7')).autoScan), true);
+            await optIn.evaluate(async () => { change('[data-auto-scan]', false); inventory[97] = makeItem(97); await advance(120000); });
+            assert.equal(await optIn.evaluate(() => operations().length), 2, 'Disabling cancels future scans');
+            assert.equal(await optIn.evaluate(() => JSON.parse(localStorage.getItem('standalone-fullmetal-v1:ulepa.test:7')).autoScan), false);
+            checks += 12; await done(optIn);
+
+            const waiting = await fixture(ni, { autoScan: true, interrupt: 'none' });
+            assert.equal(await waiting.locator('[data-auto-scan]').isChecked(), true, 'Saved opt-in is restored');
+            await waiting.evaluate(async () => { fighting = true; await advance(60000); });
+            assert.equal(await waiting.evaluate(() => requests.length), 0, 'No requests while fighting');
+            await waiting.evaluate(async () => { fighting = false; locks.add('crafting'); await tick(); });
+            assert.equal(await waiting.evaluate(() => operations().length), 0, 'Native crafting prevents a scan');
+            await waiting.evaluate(async () => { locks.delete('crafting'); await Promise.all([tick(), tick()]); });
+            assert.equal(await waiting.evaluate(() => operations().length), 2, 'All batches run exactly once once idle');
+            await waiting.evaluate(async () => {
+                inventory[99] = makeItem(99);
+                el('[data-stop]').click(); await advance(120000);
+            });
+            assert.equal(await waiting.evaluate(() => operations().length), 2, 'STOP also stops bag automation');
+            await waiting.evaluate(async () => { el('[data-stop]').click(); await advance(29999); });
+            assert.equal(await waiting.evaluate(() => operations().length), 2, 'Resume starts a new delay');
+            await waiting.evaluate(async () => { await advance(1); });
+            assert.equal(await waiting.evaluate(() => operations().length), 3);
+            checks += 7; await done(waiting);
+
+            for (const mutation of ['empty', 'max', 'target', 'mode', 'character', 'pagehide']) {
+                const blocked = await fixture(ni, { autoScan: true, interrupt: 'none' });
+                await blocked.evaluate(async mutation => {
+                    if (mutation === 'empty') for (let id = 1; id <= 26; id++) delete inventory[id];
+                    if (mutation === 'max') inventory[1000].stat = 'lvl=100;rarity=legendary;enhancement_upgrade_lvl=5';
+                    if (mutation === 'target') change('[data-target]', '');
+                    if (mutation === 'mode') change('[data-mode]', 'salvage');
+                    if (mutation === 'character') (window.Engine?.hero.d || window.hero).id = 8;
+                    if (mutation === 'pagehide') window.dispatchEvent(new Event('pagehide'));
+                    await advance(120000); await tick();
+                }, mutation);
+                assert.equal(await blocked.evaluate(() => operations().length), 0, mutation + ' prevents automated processing');
+                checks++; await done(blocked);
+            }
+            for (const rejection of ['error', 'limit', 'timeout']) {
+                const rejected = await fixture(ni, { autoScan: true, interrupt: 'none' });
+                await rejected.evaluate(async rejection => {
+                    await tick(); // Complete the usual target inspection first.
+                    window.rejection = rejection;
+                    window.scan = advance(30000);
+                    await Promise.resolve();
+                }, rejection);
+                const before = await rejected.evaluate(() => requests.length);
+                await rejected.evaluate(async () => { await advance(120000); expireRequests(); await scan; });
+                assert.equal(await rejected.evaluate(() => requests.length), before, 'Busy or failed scans never duplicate or retry requests');
+                await rejected.evaluate(async () => { window.rejection = ''; await advance(120000); });
+                assert.equal(await rejected.evaluate(() => operations().length), 0, rejection + ' stops automation without retrying');
+                assert.equal(await rejected.locator('[data-stop]').textContent(), 'Wznów');
+                checks += 3; await done(rejected);
+            }
+
+            const interrupted = await fixture(ni, { autoScan: true, interrupt: 'after-progress' });
+            await interrupted.evaluate(async () => { await advance(30000); });
+            await paused(interrupted);
+            await interrupted.evaluate(async () => {
+                delete inventory[26]; inventory[99] = makeItem(99);
+                fighting = false; await tick(); await tick();
+            });
+            assert.equal(await interrupted.evaluate(() => operations().length), 2, 'Automatic bag runs resume after battle');
+            assert.equal(await interrupted.evaluate(() => new URLSearchParams(operations()[1]).get('ingredients')), '99', 'Battle restart scans fresh inventory');
+            checks += 2; await done(interrupted);
+        }
+        console.log('Ulepa: ' + checks + ' checks passed (NI/SI, battle resume, random bag scans, filters, locks, persistence, cancellation, limits and errors).');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

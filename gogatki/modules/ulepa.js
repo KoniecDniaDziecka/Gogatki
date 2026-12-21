@@ -1,4 +1,4 @@
-// Ulepa 1.3.2 — native NI frame; SI keeps its existing panel.
+// Ulepa 1.3.3 — optional bag scans and enhancement every 30–60 seconds.
 GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbijanie przedmiot\u00f3w",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = document.querySelector('#gogatek-panel')?.shadowRoot;
@@ -29,7 +29,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
 
     const CLASSES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 29];
     const defaults = () => ({ mode: 'enhancement', common: true, unique: true, heroic: false,
-        classes: [...CLASSES], blackList: '', target: '',
+        classes: [...CLASSES], blackList: '', target: '', autoScan: false,
         bufferSize: 1, bagSlots: '', forceBufferSize: '', colossus: false, left: 24, right: null, top: 100, settingsOpen: false, compact: false });
     function stats(item) {
         if (!item) return {};
@@ -117,6 +117,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
     let config, storageKey, panel, ui, status, preview, timer;
     let active = false, busy = false, stopped = false, pending = null, hookInstalled = false;
     let resumeAfterBattle = null, resumeRevision = 0;
+    let autoScanAt = 0;
     let buffer = new Set(), loot = new Set(), manualIds = [], manualSignature = '';
     const engine = () => window.Engine;
     const hero = () => engine()?.hero?.d || window.hero;
@@ -312,6 +313,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             }
         }
         cancelBattleResume();
+        autoScanAt = 0;
         active = false;
         stopped = true;
         ui.stop.textContent = 'Wznów';
@@ -349,6 +351,22 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         if (manualSignature !== signature()) return invalidate();
         const ids = [...manualIds]; invalidate();
         try { await processIds(ids, structuredClone(config)); } catch (error) { fail(error); }
+    }
+    function scheduleBagScan() {
+        // The existing one-second poll drives one deadline; never start a second loop.
+        autoScanAt = active && hookInstalled && config.autoScan && config.mode === 'enhancement' && storageKey === characterKey()
+            ? Date.now() + 30000 + Math.floor(Math.random() * 30001) : 0;
+    }
+    async function scanBagsWhenDue() {
+        if (!active || !config.autoScan || config.mode !== 'enhancement' || !autoScanAt || Date.now() < autoScanAt) return false;
+        if (busy || resumeAfterBattle || inBattle() || lock()?.check?.('crafting') || storageKey !== characterKey()) return false;
+        // Claim the deadline before awaiting anything, including simultaneous polling calls.
+        autoScanAt = 0;
+        try {
+            makePreview();
+            if (!ui.run.disabled) await runPreview();
+        } finally { scheduleBagScan(); }
+        return true;
     }
     async function resumeInterruptedQueue() {
         if (!resumeAfterBattle) return false;
@@ -434,6 +452,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             if (!busy && hookInstalled && config.target && inspectedTarget !== String(config.target) && getItem(config.target)) {
                 await inspectTarget(config.target);
             }
+            if (await scanBagsWhenDue()) return;
         } catch (error) { console.error('[Ulepa]', error); }
         if (!active || busy || inBattle()) return;
         try {
@@ -459,6 +478,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { saved = {}; }
         config = { ...defaults(), ...saved };
         config.target = String(config.target || '');
+        config.autoScan = config.autoScan === true;
         if (!Array.isArray(config.classes)) config.classes = [...CLASSES];
         delete config.weapons; delete config.armors; delete config.jewelry;
         if (typeof config.blackList !== 'string') config.blackList = '';
@@ -471,6 +491,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         <div data-progress>Przeciągnij przedmiot na pole.</div><div data-notice hidden></div>
         <details data-settings><summary hidden aria-hidden="true"></summary><p data-status>Gotowy. Automatyka jest włączona.</p>
         <label>Tryb <select data-mode><option value="enhancement">Ulepszanie</option><option value="salvage">Rozbijanie</option></select></label>
+        <label title="Działa w trybie Ulepszanie, z wybranym celem i filtrami składników."><input type="checkbox" data-auto-scan> Sprawdzaj torby i ulepszaj co 30–60 s</label>
         <fieldset><legend>Przedmiot do ulepszania</legend>
         <select data-target aria-label="Przedmiot do ulepszania"></select>
         <button type="button" data-refresh>Odśwież przedmioty</button></fieldset>
@@ -595,6 +616,7 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         ui = Object.fromEntries([...panel.querySelectorAll('*')].flatMap(node => [...node.attributes].filter(attr => attr.name.startsWith('data-')).map(attr => [attr.name.slice(5), node])));
         // HTML normalizes attribute names to lowercase.
         ui.blackList = ui.blacklist; ui.bufferSize = ui.buffersize; ui.bagSlots = ui.bagslots; ui.forceBufferSize = ui.forcebuffersize;
+        ui.autoScan = ui['auto-scan'];
         status = ui.status; preview = ui.preview;
         for (const [key, label] of [['common', 'Zwykłe'], ['unique', 'Unikatowe'], ['heroic', 'Heroiczne']]) {
             const node = document.createElement('label');
@@ -614,9 +636,10 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             // Stop an old batch when options change, preserving the automation state.
             stopped = busy || !active; buffer.clear();
             invalidate(); save(); renderSlots(); ui.notice.hidden = true;
+            scheduleBagScan();
             say(active ? 'Ustawienia zapisane. Automatyka włączona.' : 'Ustawienia zapisane. Automatyka wyłączona.');
         }
-        for (const key of ['mode', 'target', 'blackList', 'bufferSize', 'bagSlots', 'forceBufferSize', 'colossus']) {
+        for (const key of ['mode', 'target', 'blackList', 'bufferSize', 'bagSlots', 'forceBufferSize', 'colossus', 'autoScan']) {
             const input = ui[key];
             if (input.type === 'checkbox') input.checked = !!config[key]; else input.value = config[key];
             input.onchange = () => {
@@ -635,10 +658,12 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
             cancelBattleResume();
             if (enable) {
                 active = true; stopped = false; buffer.clear(); loot.clear();
+                scheduleBagScan();
                 ui.stop.textContent = 'STOP'; say('Automatyka włączona — obejmuje łup z kolejnych walk.');
                 return;
             }
             active = false; stopped = true; buffer.clear(); invalidate();
+            autoScanAt = 0;
             ui.stop.textContent = 'Wznów';
             say('Zatrzymano. Wysłana operacja może jeszcze zostać wykonana przez grę.');
         };
@@ -733,8 +758,9 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
         try {
             hook(); active = true; stopped = false; ui.stop.textContent = 'STOP';
         } catch (error) { fail(error); ui.stop.disabled = true; ui.scan.disabled = true; }
+        scheduleBagScan();
         timer = setInterval(tick, 1000);
-        window.addEventListener('pagehide', () => { clearInterval(timer); cancelBattleResume(); active = false; stopped = true; });
+        window.addEventListener('pagehide', () => { clearInterval(timer); cancelBattleResume(); autoScanAt = 0; active = false; stopped = true; });
         return true;
     }
     let attempts = 0;
@@ -745,6 +771,3 @@ GogatkiRuntime.register({id:"ulepa",name:"Ulepa",description:"Ulepszanie i rozbi
 })();
 
 }});
-
-
-
