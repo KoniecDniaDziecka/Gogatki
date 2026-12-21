@@ -179,8 +179,8 @@ GogatkiRuntime.register({
             .${SECTION_CLASS} .guc-heading{margin:0;color:#cac094;font-weight:400}
             .${SECTION_CLASS} .guc-row{display:block;white-space:nowrap;color:#cac094;min-height:18px}
             .${SECTION_CLASS} .guc-step .guc-label{font-weight:700}
-            .${SECTION_CLASS} .guc-value{white-space:nowrap}.${SECTION_CLASS} .guc-total{margin-top:3px}
-            .${SECTION_CLASS} .guc-points{display:inline-block;width:14px;height:14px;max-width:none;vertical-align:-3px;margin:0 2px 0 3px;padding:0;border:0;object-fit:contain}
+            .${SECTION_CLASS} .guc-value,.${SECTION_CLASS} .guc-essence-value{white-space:nowrap}
+            .${SECTION_CLASS} .guc-points,.${SECTION_CLASS} .guc-essence{display:inline-block;width:14px;height:14px;max-width:none;vertical-align:-3px;margin:0 2px 0 3px;padding:0;border:0;object-fit:contain}
         `;
         (document.head || document.documentElement).appendChild(style);
 
@@ -205,14 +205,15 @@ GogatkiRuntime.register({
             }));
             return { ...(item?._cachedStats || {}), ...(raw._cachedStats || {}), ...parsed };
         }
-        const hasFlag = (stats, key) => Object.hasOwn(stats, key) && ![false, undefined, null, 0, '0'].includes(stats[key]);
         const QUALITY = { common:1, unique:10, heroic:100, upgraded:150, legendary:1000 };
         function itemModel(item) {
             const stats = readStats(item), level = Number(stats.lvl), cl = Number(item?.cl ?? item?.d?.cl);
             const rarity = stats.rarity || 'common', upgrade = Number(stats.enhancement_upgrade_lvl ?? 0);
             if (!((cl >= 1 && cl <= 14) || cl === 29) || !Number.isInteger(cl) || !Number.isSafeInteger(level) || level <= 0 || level > 10000 ||
-                !Object.hasOwn(QUALITY, rarity) || !Number.isInteger(upgrade) || upgrade < 0 || upgrade > 5 || hasFlag(stats, 'cursed')) return null;
-            return { level, rarity, upgrade, extractable: !hasFlag(stats, 'artisan_worthless') };
+                !Object.hasOwn(QUALITY, rarity) || !Number.isInteger(upgrade) || upgrade < 0 || upgrade > 5) return null;
+            const salvageItems = Number(item?.salvageItems ?? item?.d?.salvageItems);
+            const essences = Number.isFinite(salvageItems) && salvageItems > 0 ? salvageItems * 3 : 0;
+            return { level, rarity, upgrade, extractable: true, essences };
         }
         function attachModel(item, html) {
             if (!isNI || !item || typeof item !== 'object' || typeof html !== 'string') return html;
@@ -355,48 +356,59 @@ GogatkiRuntime.register({
             const cumulative = [1, 2.1, 3.4, 5, 7].map(multiplier => Math.round(base * multiplier));
             const points = cumulative.map((value, index) => value - (cumulative[index - 1] || 0));
             const spent = cumulative[model.upgrade - 1] || 0;
-            return { points, spent, remaining: points.slice(model.upgrade).reduce((sum, value) => sum + value, 0), extraction: Math.floor(spent * 0.75) };
+            const essences = Number.isFinite(model.essences) && model.essences > 0 ? model.essences : 0;
+            return { points, spent, extraction: Math.floor(spent * 0.75), essences,
+                extractionEssences: model.upgrade === 5 ? Math.floor(essences * 0.75) : 0 };
         }
-        const format = value => value.toLocaleString('pl-PL', { useGrouping: true }).replace(/\s/g, ' ');
+        const format = value => value.toLocaleString('pl-PL').replace(/\s/g, ' ');
         // Same native point graphics and rarity mapping as Margolab's item tooltip.
         const POINT_ICONS = { common:'comm', unique:'uniq', heroic:'hero', upgraded:'uniq', legendary:'lege' };
+        const ESSENCE_ICONS = { common:'ese_zwycz', unique:'ese_unikat', heroic:'ese_hero', upgraded:'ese_ulep', legendary:'pyl-sakryfikacji' };
         function makeSection(model, costs) {
             if (!(settings.costs && model.upgrade < 5) && !(settings.extractionValue && model.extractable && costs.extraction > 0)) return null;
             const section = document.createElement('div');
             section.className = 'item-tip-section ' + SECTION_CLASS;
             section.dataset.level = String(model.level); section.dataset.upgrade = String(model.upgrade); section.dataset.rarity = model.rarity;
             section.dataset.model = JSON.stringify([model, settings.costs, settings.extractionValue]);
-            const heading = document.createElement('div'); heading.className = 'guc-heading';
+            const lineStyle = 'display:block;font-size:11px;line-height:18px;color:rgb(202,192,148);white-space:nowrap';
+            const heading = document.createElement('span'); heading.className = 'guc-heading'; heading.style.cssText = lineStyle;
             heading.textContent = 'Koszt ulepszeń:'; if (settings.costs && model.upgrade < 5) section.append(heading);
-            function row(label, value, total = false, hint = '') {
-                const element = document.createElement('div'); element.className = 'guc-row' + (total ? ' guc-total' : '');
+            function image(file, title, className) {
+                const img = document.createElement('img');
+                const imageRoot = typeof window.CFG?.a_ipath === 'string' && window.CFG.a_ipath.trim() ? window.CFG.a_ipath.trim() : 'https://micc.garmory-cdn.cloud/obrazki/itemy/';
+                img.src = imageRoot.replace(/\/?$/, '/') + file;
+                img.className = className; img.alt = ''; img.title = title;
+                img.style.cssText = 'width:14px;height:14px;vertical-align:-3px;margin:0 2px 0 3px';
+                img.width = img.height = 14; img.draggable = false; img.setAttribute('aria-hidden','true');
+                return img;
+            }
+            function row(label, value, essences = 0) {
+                const element = document.createElement('span'); element.className = 'guc-row'; element.style.cssText = lineStyle;
                 if (/^\+\d/.test(label)) element.classList.add('guc-step');
-                if (hint) element.title = hint;
                 const name = document.createElement('span'); name.className = 'guc-label'; name.textContent = label;
                 const number = document.createElement('span'); number.className = 'guc-value'; number.textContent = format(value);
-                const point = document.createElement('img');
-                const imageRoot = typeof window.CFG?.a_ipath === 'string' && window.CFG.a_ipath.trim() ? window.CFG.a_ipath.trim() : 'https://micc.garmory-cdn.cloud/obrazki/itemy/';
-                point.src = imageRoot.replace(/\/?$/, '/') + `upg/${POINT_ICONS[model.rarity]}_enh_ball.gif`;
-                point.className = 'guc-points'; point.alt = ''; point.title = 'Punkty ulepszania';
-                point.width = point.height = 14; point.draggable = false; point.setAttribute('aria-hidden','true');
-                element.append(name, point, number); section.append(element);
+                const point = image(`upg/${POINT_ICONS[model.rarity]}_enh_ball.gif`, 'punkty ulepszania', 'guc-points');
+                element.append(name, point, number);
+                if (essences > 0) {
+                    const amount = document.createElement('span'); amount.className = 'guc-essence-value'; amount.textContent = format(essences);
+                    element.append(image(`neu/${ESSENCE_ICONS[model.rarity]}.gif`, 'esencje', 'guc-essence'), amount);
+                }
+                section.append(element);
             }
             if (settings.costs && model.upgrade < 5) {
                 for (let index = model.upgrade; index < 5; index++) {
                     const cumulative = costs.points.slice(0, index + 1).reduce((sum, value) => sum + value, 0);
-                    row(`+${index + 1}`, cumulative, false, `Łączny koszt od +0 do +${index + 1}: ${format(cumulative)} pkt. Od obecnego +${model.upgrade}: ${format(cumulative - costs.spent)} pkt. (pełne stopnie).`);
+                    row(`+${index + 1}`, cumulative, index === 4 ? costs.essences : 0);
                 }
-                if (model.upgrade > 0) row(`Do +5 z +${model.upgrade}:`, costs.remaining, true,
-                    'Suma dla całych pozostałych stopni. Nie odejmuje niepotwierdzonego postępu w bieżącym stopniu.');
             }
             if (settings.extractionValue && model.extractable && costs.extraction > 0) {
-                row('Po ekstrakcji:', costs.extraction, true, '75% punktów wydanych na osiągnięte stopnie ulepszenia.');
+                row('Po ekstrakcji:', costs.extraction, costs.extractionEssences);
             }
             return section;
         }
         function fallbackModel(wrapper, content) {
             const level = Number(content.querySelector('.tip-item-stat-lvl.level-required')?.textContent.match(/poziom:\s*(\d+)/i)?.[1]);
-            if (!Number.isSafeInteger(level) || level <= 0 || level > 10000 || content.querySelector('.tip-item-stat-cursed')) return null;
+            if (!Number.isSafeInteger(level) || level <= 0 || level > 10000) return null;
             const rarityNode = content.querySelector('.tip-item-stat-rarity.item-rarity');
             const types = { 't-leg':'legendary', 't-uni':'unique', 't-her':'heroic', 't-upg':'upgraded', 't-nor':'common' };
             const rarity = types[wrapper.getAttribute('data-item-type')] || Object.keys(QUALITY).find(key => rarityNode?.classList.contains(key)) ||
@@ -404,7 +416,7 @@ GogatkiRuntime.register({
             if (!rarity) return null;
             const name = content.querySelector('.item-name')?.textContent || '';
             const upgrade = Number(/(?:^|\s)\+([0-5])(?:\b|$)/.exec(name)?.[1] || 0);
-            return { level, rarity, upgrade, extractable: !content.querySelector('.tip-item-stat-artisan_worthless') };
+            return { level, rarity, upgrade, extractable: true, essences: 0 };
         }
         function updateTip(wrapper) {
             const content = wrapper.querySelector('.content'); if (!content) return;

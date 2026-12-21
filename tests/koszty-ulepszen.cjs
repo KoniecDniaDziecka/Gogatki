@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
                 <div id="requirements" class="item-tip-section"><div class="tip-item-stat-lvl level-required"><span>Wymagany poziom: 100</span></div></div>
             </div></div></body></html>`;
         await page.route('https://fixture.margonem.pl/**', route => route.fulfill({ body: fixture, contentType: 'text/html' }));
-        await page.route('https://micc.garmory-cdn.cloud/obrazki/itemy/upg/*_enh_ball.gif', route => route.fulfill({ contentType:'image/gif', body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64') }));
+        await page.route('https://micc.garmory-cdn.cloud/obrazki/itemy/**/*.gif', route => route.fulfill({ contentType:'image/gif', body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64') }));
         await page.goto('https://fixture.margonem.pl');
         const sources = Object.fromEntries(['catalogue.json', 'dock.js', 'modules/koszty-ulepszen.js'].map(file => [file, fs.readFileSync(path.join(__dirname, '../gogatki', file), 'utf8')]));
         await page.evaluate(sources => {
@@ -91,7 +91,8 @@ const assert = require('node:assert/strict');
         await combined.locator('.gogatki-upgrade-costs').waitFor();
         assert.match(await combined.locator('.item-name').textContent(), /Sword \[12\]/);
         assert.match(await combined.locator('.looter').textContent(), /DATA.*Boss.*<img src=x>.*3-osobowej/);
-        assert.equal(await combined.locator('img:not(.guc-points)').count(), 0);
+        assert.equal(await combined.locator('img:not(.guc-points,.guc-essence)').count(), 0);
+        assert.equal(await combined.locator('.guc-essence-value').textContent(), '36');
         assert.match(await combined.textContent(), /20% \(200\)/);
         assert.match(await combined.textContent(), /350 \(35%\)/);
         assert.equal(await page.evaluate(() => parserContext === MargoTipsParser && parserToken === 'token'), true);
@@ -108,6 +109,7 @@ const assert = require('node:assert/strict');
         assert.match(await page.evaluate(() => MargoTipsParser.getTip(tipItem)), /icon-1.*icon-permbound/);
         await setOption('itemIcons',false);
         for (const name of ['legendaryInfo','essenceValue','percentToHeal','healToPercent']) await setOption(name,false);
+        assert.equal(await combined.locator('.guc-essence-value').textContent(), '36','Upgrade cost does not depend on the separate salvage-value option');
         assert.equal(await page.evaluate(() => MargoTipsParser.getTip(tipItem).replace(/<span class="guc-item-data"[^>]*><\/span>/g,'')),rawTip);
         for (const name of ['legendaryInfo','essenceValue','percentToHeal','healToPercent']) await setOption(name,true);
         // Health calculations use current hero data, including changes after startup.
@@ -147,7 +149,7 @@ const assert = require('node:assert/strict');
             rarity.textContent = 'unikatowy';
         });
         await page.waitForFunction(()=>document.querySelector('#legend .gogatki-upgrade-costs')?.dataset.rarity==='unique');
-        assert.equal(await section.locator('.guc-value').first().textContent(),'3 800');
+        assert.equal(await section.locator('.guc-value').first().textContent(),'3800');
         // Attribute-only rarity changes and wrapper reuse must also work.
         await page.evaluate(() => { document.getElementById('legend').dataset.itemType = 't-leg'; });
         await section.waitFor();

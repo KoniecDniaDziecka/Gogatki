@@ -25,14 +25,13 @@ let checks=0;
   }
   const item=(rarity,upgrade=0,extra={})=>({cl:1,name:'Miecz',stat:`lvl=100;rarity=${rarity};enhancement_upgrade_lvl=${upgrade}`,...extra});
   const nums=async s=>s.locator('.guc-value').allTextContents();
-  const formatted=n=>n.toLocaleString('pl-PL',{useGrouping:true}).replace(/\s/g,' ');
+  const formatted=n=>n.toLocaleString('pl-PL').replace(/\s/g,' ');
   for(const [rarity,factor] of [['common',1],['unique',10],['heroic',100],['upgraded',150],['legendary',1000]]){
    for(const upgrade of [0,1,2,4,5]){
     const s=await render(item(rarity,upgrade));assert.equal(await s.count(),1);
     // Values captured from the reference tooltip for level 100.
     const cumulative=[280,588,952,1400,1960].map(n=>n*factor),spent=upgrade?cumulative[upgrade-1]:0;
     const expected=cumulative.slice(upgrade);
-    if(upgrade>0&&upgrade<5)expected.push(1960*factor-spent);
     if(upgrade>0)expected.push(Math.floor(spent*.75));
     assert.deepEqual(await nums(s),expected.map(formatted));
     assert.equal(await s.getAttribute('data-rarity'),rarity);assert.equal(await s.getAttribute('data-upgrade'),String(upgrade));
@@ -71,27 +70,27 @@ let checks=0;
   }
   {
    const s=await render(item('upgraded',1,{stat:'lvl=101;rarity=upgraded;enhancement_upgrade_lvl=1'}));
-   assert.deepEqual(await nums(s),['88 515','143 310','210 750','295 050','252 900','31 612']);checks++;
+   assert.deepEqual(await nums(s),['88 515','143 310','210 750','295 050','31 612']);checks++;
   }
   for(const extra of [
-   {cl:16},{cl:32},{stat:'lvl=100;rarity=legendary;cursed'},{stat:'lvl=0;rarity=legendary'},
+   {cl:16},{cl:32},{stat:'lvl=0;rarity=legendary'},
    {stat:'lvl=100;rarity=unknown'},{stat:'lvl=100;rarity=legendary;enhancement_upgrade_lvl=6'},
    {stat:'lvl=100;rarity=legendary;enhancement_upgrade_lvl=-1'},{stat:'lvl=100;rarity=legendary;enhancement_upgrade_lvl=1.5'}
   ]){const s=await render(item('legendary',0,extra));assert.equal(await s.count(),0,'Invalid/non-equipment metadata must not fall back to legendary HTML');checks++}
   {
    const s=await render(item('legendary',1,{_cachedStats:{lvl:300,rarity:'heroic',enhancement_upgrade_lvl:4,cursed:false}}));
-   assert.deepEqual(await nums(s),['588 000','952 000','1 400 000','1 960 000','1 680 000','210 000']);checks++;
+   assert.deepEqual(await nums(s),['588 000','952 000','1 400 000','1 960 000','210 000']);checks++;
   }
   {
    const s=await render({d:item('legendary',2)});assert.equal(await s.getAttribute('data-upgrade'),'2');checks++;
    await page.evaluate(()=>document.querySelector('#tip .guc-item-data').setAttribute('data-guc',JSON.stringify({level:100,rarity:'legendary',upgrade:3,extractable:true})));
    await page.waitForFunction(()=>document.querySelector('#tip .gogatki-upgrade-costs')?.dataset.upgrade==='3');
-   assert.deepEqual(await nums(s),['1 400 000','1 960 000','1 008 000','714 000']);checks++;
+   assert.deepEqual(await nums(s),['1 400 000','1 960 000','714 000']);checks++;
   }
   {
    const a=await render(item('legendary',1),'left'),b=await render(item('unique',4),'right');
    assert.equal(await a.getAttribute('data-upgrade'),'1');assert.equal(await b.getAttribute('data-upgrade'),'4');
-   assert.deepEqual(await nums(b),['19 600','5 600','10 500']);checks+=3;
+   assert.deepEqual(await nums(b),['19 600','10 500']);checks+=3;
   }
   {
    const s=await render(item('legendary',5));
@@ -103,7 +102,7 @@ let checks=0;
   {
    await page.evaluate(()=>{const root=GogatkiWindows.root(document.getElementById('gogatki-item-tips'));for(const key of ['costs','extractionValue']){const c=root.querySelector('[data-key='+key+']');if(!c.checked)c.click()}});
    const s=await render(item('common',2,{stat:'lvl=105;enhancement_upgrade_lvl=2'}));
-   assert.deepEqual(await nums(s),['969','1 425','1 995','1 396','449']);checks++;
+   assert.deepEqual(await nums(s),['969','1425','1995','449']);checks++;
    await page.evaluate(()=>{const e=document.createElement('div');e.className='ml-enhance-costs';e.textContent='Koszt z ulepszarki';document.querySelector('#tip .content').append(e)});
    await s.waitFor({state:'detached'});assert.equal(await page.locator('#tip .ml-enhance-costs').count(),1);
    await page.evaluate(()=>document.querySelector('#tip .ml-enhance-costs').remove());await s.waitFor();checks+=2;
