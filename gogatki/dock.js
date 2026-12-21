@@ -144,7 +144,7 @@
         const specs = [
             {id:'gogatki-stos-plus', name:'Stos+', control:'.gear', shadow:true, clickToOpen:true, icon:'stack'},
             {id:'gogatki-backpack', name:'Backpack', control:'.gear', shadow:true, clickToOpen:true},
-            {id:'gogatki-booster-plus', name:'Booster+', control:'.gear', shadow:true, clickToOpen:true},
+            {id:'gogatki-booster-plus', name:'Booster+', control:'.gear', shadow:true, clickToOpen:true, activeControl:true, activeEvent:'gogatki:toggle-active'},
             {id:'gogatki-depo-plus', name:'Depo+', control:'.gear', shadow:true, clickToOpen:true, icon:'bag'},
             {id:'standalone-free-gift', name:'Gift', gift:true},
             {id:'standalone-fullmetal', name:'Ulepa', control:'[data-min]'},
@@ -236,6 +236,7 @@
             :root #gogatki-tile-dock > .gogatki-dock-toggle[data-active]{font-weight:bold!important;font-size:16px!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle:hover{background:#ffffff0d!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[aria-expanded="true"],:root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="true"]{color:#12c9bd!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-gogatki-dock-item="gogatki-booster-plus"][data-active="false"]{color:#74838d!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle:focus-visible{outline:2px solid #12c9bd!important;outline-offset:2px}
             :root #gogatki-tile-dock > .gogatki-dock-toggle::before,:root #gogatki-tile-dock > .gogatki-dock-toggle::after{content:none!important;display:none!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle svg{display:block!important;width:18px!important;height:18px!important;color:inherit!important;pointer-events:none!important}
@@ -601,16 +602,3 @@
     }
     GogatkiDockRuntime.register({apiVersion:2, create:createTileDock});
 })();
-
-
-
-
-
-
-
-
-
-
-
-
-

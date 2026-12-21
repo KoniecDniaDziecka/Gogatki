@@ -131,6 +131,18 @@ root.innerHTML=`<style>
  </style><section class="panel"><header><strong>Booster+</strong><button class="gear" type="button" title="LPM: rozwiń lub zwiń · PPM: zwiń" aria-label="Opcje Booster+"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19a10 10 0 1 1 16 0H4Z"/><path d="m12 13 5-6M5 10l2 1m10 0 2-1M8 5l1 2m3-3v2"/><circle cx="12" cy="13" r="1.5"/></svg></button></header>
  <main><p class="notice" role="status">Uruchamianie…</p><div class="native-settings"></div></main></section>`;
 const panel=root.querySelector('.panel'),gear=root.querySelector('.gear'),notice=root.querySelector('.notice');
+function syncActive(){
+ const enabled=!disposed && entry?.toggle?.get?.()===true;
+ if(gear.classList.contains('active')!==enabled)gear.classList.toggle('active',enabled);
+ if(host.dataset.active!==String(enabled))host.dataset.active=String(enabled);
+}
+function toggleActive(){
+ if(disposed||!entry)return;
+ const input=[...root.querySelectorAll('.native-settings .checkbox-custom')].find(row=>row.querySelector('label')?.textContent.trim()==='Włączony')?.querySelector('input');
+ if(input)runEngine(()=>input.click());syncActive();
+}
+host.addEventListener('gogatki:toggle-active',toggleActive);
+root.addEventListener('change',syncActive);
 function render(){
  panel.style.setProperty('--tile','28px');
  panel.classList.toggle('collapsed',state.collapsed);gear.setAttribute('aria-expanded',String(!state.collapsed));
@@ -150,6 +162,7 @@ for(const name of ['pointerup','pointercancel','lostpointercapture'])header.addE
 function status(){
  notice.textContent=!w.Engine?'Booster+ działa na NI.':conflict?'Margo Booster działa w innym skrypcie. Wyłącz tamtą kopię i odśwież grę.':!entry||typeof w.Engine.renderer?.draw!=='function'?'Oczekiwanie na gotowość gry…':'';
  notice.hidden=!notice.textContent;
+ syncActive();
 }
 function open(){state.collapsed=false;render();save()}
 function ownedFrame(id,connectedOnly=false){return ui.findFrame(id,connectedOnly)}
