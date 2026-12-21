@@ -65,7 +65,7 @@
       "id": "koszty-ulepszen",
       "name": "Koszty ulepszeń",
       "description": "Koszty ulepszenia i wartość po ekstrakcji w dymku przedmiotu.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/koszty-ulepszen.js?v=1.2.1&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/koszty-ulepszen.js?v=1.2.2&ui=ni-native5"
     },
     {
       "id": "ulepa",

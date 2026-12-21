@@ -174,13 +174,13 @@ GogatkiRuntime.register({
         const style = document.createElement('style');
         style.id = STYLE_ID;
         style.textContent = `
-            .item-tip-section.${SECTION_CLASS}{box-sizing:border-box;margin:5px 0;padding:0;border:0;border-radius:0;background:none;color:#cac094;font:11px/18px Arial,sans-serif;text-align:left;text-shadow:none}
+            .item-tip-section.${SECTION_CLASS}{box-sizing:border-box;color:#cac094;font:11px/18px Arial,sans-serif;text-align:left;text-shadow:none}
             .item-tip-section.${SECTION_CLASS} *{box-sizing:border-box;font:11px/18px Arial,sans-serif;text-shadow:none;-webkit-text-stroke:0;letter-spacing:normal;color:inherit}
             .${SECTION_CLASS} .guc-heading{margin:0;color:#cac094;font-weight:400}
-            .${SECTION_CLASS} .guc-row{display:flex;align-items:center;gap:3px;white-space:nowrap;color:#cac094;min-height:18px}
-            .${SECTION_CLASS} .guc-label{flex:none}.${SECTION_CLASS} .guc-step .guc-label{min-width:16px;font-weight:700}
+            .${SECTION_CLASS} .guc-row{display:block;white-space:nowrap;color:#cac094;min-height:18px}
+            .${SECTION_CLASS} .guc-step .guc-label{font-weight:700}
             .${SECTION_CLASS} .guc-value{white-space:nowrap}.${SECTION_CLASS} .guc-total{margin-top:3px}
-            .${SECTION_CLASS} .guc-points{display:block;flex:none;width:14px;height:14px;max-width:none;margin:0 1px;padding:0;border:0;object-fit:contain}
+            .${SECTION_CLASS} .guc-points{display:inline-block;width:14px;height:14px;max-width:none;vertical-align:-3px;margin:0 2px 0 3px;padding:0;border:0;object-fit:contain}
         `;
         (document.head || document.documentElement).appendChild(style);
 
@@ -375,8 +375,8 @@ GogatkiRuntime.register({
                 const name = document.createElement('span'); name.className = 'guc-label'; name.textContent = label;
                 const number = document.createElement('span'); number.className = 'guc-value'; number.textContent = format(value);
                 const point = document.createElement('img');
-                const imageRoot = typeof window.CFG?.a_ipath === 'string' && window.CFG.a_ipath.trim() ? window.CFG.a_ipath : 'https://micc.garmory-cdn.cloud/';
-                point.src = imageRoot.replace(/\/?$/, '/') + `obrazki/itemy/upg/${POINT_ICONS[model.rarity]}_enh_ball.gif`;
+                const imageRoot = typeof window.CFG?.a_ipath === 'string' && window.CFG.a_ipath.trim() ? window.CFG.a_ipath.trim() : 'https://micc.garmory-cdn.cloud/obrazki/itemy/';
+                point.src = imageRoot.replace(/\/?$/, '/') + `upg/${POINT_ICONS[model.rarity]}_enh_ball.gif`;
                 point.className = 'guc-points'; point.alt = ''; point.title = 'Punkty ulepszania';
                 point.width = point.height = 14; point.draggable = false; point.setAttribute('aria-hidden','true');
                 element.append(name, point, number); section.append(element);
