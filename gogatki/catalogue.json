@@ -8,6 +8,12 @@
       "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/backpack.js?v=1.0.4&ui=ni-native5"
     },
     {
+      "id": "booster-plus",
+      "name": "Booster+",
+      "description": "Limity FPS i optymalizacja efektów oraz interfejsu gry (NI).",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/booster-plus.js?v=1.0.0&ui=ni-native5"
+    },
+    {
       "id": "dymek-plus",
       "name": "Dymek+",
       "description": "Ekwipunek i jego moc w dymku postaci (NI).",
