@@ -13,7 +13,7 @@ assert.deepEqual(bundle,JSON.parse(original.slice(begin,original.indexOf('\n',be
 const marker='\nstartMargoLabDepo(';
 assert.deepEqual(JSON.parse(source.slice(source.lastIndexOf(marker)+marker.length,source.lastIndexOf(');\n    }'))),bundle);
 const catalogue=JSON.parse(fs.readFileSync(path.join(root,'gogatki/catalogue.json'),'utf8'));
-assert(catalogue.modules.find(m=>m.id==='depo-plus').url.split('&')[0].endsWith('?v=2.2.0'));
+assert(catalogue.modules.find(m=>m.id==='depo-plus').url.split('&')[0].endsWith('?v=2.2.1'));
 const dockSource=fs.readFileSync(path.join(root,'gogatki/dock.js'),'utf8');
 const fakeBundle={context:'page',version:'fixture',code:`
  if(__mlApiGet!==undefined)throw Error('Unexpected account bridge');

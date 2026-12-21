@@ -135,7 +135,7 @@
 
 // GOGATKI-NATIVE-WINDOWS-END
 
-// Booster+ 1.0.1 — Gogatki integration of MargoLab Margo Booster.
+// Booster+ 1.0.2 — Gogatki integration of MargoLab Margo Booster.
 // Original local margo-booster bb1049920f92aee2 is preserved unchanged.
 GogatkiRuntime.register({id:'booster-plus',name:'Booster+',description:'Limity FPS i optymalizacja efektów oraz interfejsu gry (NI).',start(){
 'use strict';
@@ -153,6 +153,9 @@ function createMargoLabUiContext({page,globals=Object.create(null),nodes=new Set
   const window=node?.closest?.('.c-window');return !!window&&/^MargoLab\b/i.test(title(window))&&!owns(window);
  }
  function query(selector,all=false){
+  // Embedded engines have a Gogatki dock. Their private UI must not discover
+  // native pinning targets and repeatedly recreate a removed launcher.
+  if(typeof selector==='string'&&selector.includes('.main-buttons-container'))return all?doc.querySelectorAll(':not(*)'):null;
   const found=doc.querySelectorAll(selector),allowed=[...found].filter(node=>!foreign(node));
   if(!all)return allowed[0]||null;
   if(allowed.length===found.length)return found;
@@ -173,7 +176,7 @@ function createMargoLabUiContext({page,globals=Object.create(null),nodes=new Set
     let definition=typeof args[0]==='object'?args[0]:widgets.get(key);
     if(!definition&&key!=null)try{definition=target.getDefaultWidgetSet?.()?.[key];}catch{}
     const label=String(definition?.txt??definition?.title??definition?.label??'').replace(/<[^>]*>/g,'');
-    if(widgets.has(key)||/margolab|backpack|player[-_]?tip|deposit[-_]?plus|^ml[_-]/i.test(String(key))||/MargoLab/i.test(label))return null;
+    if(widgets.has(key)||/^addon_ml_|margolab|backpack|player[-_]?tip|deposit[-_]?plus|^ml[_-]/i.test(String(key))||/MargoLab/i.test(label))return null;
     return Reflect.apply(target.createOneWidget,target,args);
    };
    const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
@@ -213,8 +216,22 @@ function createMargoLabUiContext({page,globals=Object.create(null),nodes=new Set
   }
   node.style.display='none';node.remove();return true;
  }
+ function suppressNativeWidgets(node){
+  const selector='.widget-button,.widget-in-interface-bar,[widget-name],[data-widget-name]';
+  for(const widget of [node,...node.querySelectorAll(selector)]){
+   if(!owns(widget))continue;
+   const name=widget.getAttribute('widget-name')||widget.getAttribute('data-widget-name')||'';
+   const fromMargoLab=/^addon_ml_|^ml[_-]|margolab/i.test(name)||[...widget.classList].some(c=>/^widget-addon_ml_|^widget-ml[_-]|^widget-margolab/i.test(c));
+   const inNativeBar=widget.matches('.widget-button,.widget-in-interface-bar')&&widget.closest('.main-buttons-container');
+   if(!fromMargoLab&&!inNativeBar)continue;
+   // Remove only this module's launchers. Never alter the game's widget layout
+   // or a widget owned by another script, including the main Gogatki launcher.
+   widget.hidden=true;widget.inert=true;widget.remove();
+  }
+ }
  function inspect(node,requested=true){
   if(!(node instanceof page.Element))return;
+  suppressNativeWidgets(node);
   onNode(node);
   const selector='.ml-window,.c-window,[id^="ml-"],[id^="ml_"],[id^="margolab-"]';
   for(const frame of [node,...node.querySelectorAll(selector)]){
@@ -226,8 +243,11 @@ function createMargoLabUiContext({page,globals=Object.create(null),nodes=new Set
   start(){
    if(observer||disposed)return;
    for(const node of nodes)if(node.isConnected)inspect(node,false);
-   observer=new Observer(records=>{for(const record of records){const owner=record.target instanceof page.Element?record.target.closest('.ml-window,.c-window'):null;if(owner)manager(owner);for(const node of record.addedNodes)inspect(node);}});
-   observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['name']});
+   observer=new Observer(records=>{for(const record of records){
+    if(record.type==='attributes'&&record.target.matches?.('.widget-button,.widget-in-interface-bar,[widget-name],[data-widget-name]'))suppressNativeWidgets(record.target);
+    const owner=record.target instanceof page.Element?record.target.closest('.ml-window,.c-window'):null;if(owner)manager(owner);for(const node of record.addedNodes)inspect(node);
+   }});
+   observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['name','class','widget-name','data-widget-name']});
   },destroy(){disposed=true;observer?.disconnect();for(const watch of managerFrames.values())watch.disconnect();managerFrames.clear();widgets.clear();}
  };
 }

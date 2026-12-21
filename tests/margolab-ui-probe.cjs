@@ -5,7 +5,16 @@ const uiProbe=`
 const __gogatkiUiProbe=window.stats.bridge={
  aliases:[window.window===window,window.self===window,window.top===window,window.parent===window,window.globalThis===window,globalThis===window,document.defaultView===window],
  foreignLookup:document.getElementById('ml-addons-list'),foreignQuery:document.querySelector('#ml-addons-list'),
- frames:[],
+ frames:[],widgets:[],
+ widgetTile(name='addon_ml_fixture',nested=false,late=false){
+  const holder=document.createElement('div'),widget=nested?document.createElement('div'):holder;
+  if(nested)holder.append(widget);
+  if(!late){widget.className='widget-button widget-in-interface-bar widget-'+name;widget.setAttribute('widget-name',name);}
+  widget.textContent='Module tile';window.stats.nativeBar.append(holder);__gogatkiUiProbe.widgets.push(widget);return widget;
+ },
+ finishWidget(index){const widget=__gogatkiUiProbe.widgets[index];widget.className='widget-button widget-addon_ml_fixture';widget.setAttribute('widget-name','addon_ml_fixture');},
+ restoreWidget(index){window.stats.nativeBar.append(__gogatkiUiProbe.widgets[index]);},
+ nativeBars(){return [document.querySelector('.main-buttons-container'),document.querySelectorAll('.main-buttons-container').length];},
  create(nested=false,delayed=false){
   const holder=document.createElement('div');
   if(nested)holder.innerHTML='<div class="c-window ml-window" id="ml-addons-list"><div class="header-label"><div class="text">MargoLab</div></div></div>';
@@ -15,7 +24,7 @@ const __gogatkiUiProbe=window.stats.bridge={
  },
  restore(index){const frame=__gogatkiUiProbe.frames[index];frame.style.display='block';document.body.append(frame);},
  title(index,attribute=false){const label=__gogatkiUiProbe.frames[index].querySelector('.text');if(attribute)label.setAttribute('name','MargoLab');else label.textContent='MargoLab';},
- widget(){globalThis.Engine.widgetManager.getDefaultWidgetSet()['ml-addons-list']={txt:'MargoLab'};globalThis.Engine.widgetManager.createOneWidget('ml-addons-list');}
+ widget(name='ml-addons-list'){if(name==='ml-addons-list')globalThis.Engine.widgetManager.getDefaultWidgetSet()[name]={txt:'MargoLab'};globalThis.Engine.widgetManager.createOneWidget(name);}
 };
 window.addEventListener('margolab-probe-window',function(){__gogatkiUiProbe.windowThisPrivate=this===window;this.Engine.widgetManager.createOneWidget('ml-addons-list');});
 document.addEventListener('margolab-probe-document',function(){__gogatkiUiProbe.documentThisPrivate=this===document;__gogatkiUiProbe.eventLookup=this.getElementById('ml-addons-list');});
@@ -43,5 +52,18 @@ async function verifyUiIsolation(page){
  await page.evaluate(()=>{foreignManager.style.display='block';foreignManager.append(document.createElement('span'));});
  assert.equal(await page.evaluate(()=>foreignManager.isConnected&&foreignManager.style.display==='block'&&foreignManager.textContent==='MargoLab innego skryptu'),true,'Foreign visible panels remain untouched');
  await page.evaluate(()=>{foreignManager.style.display='none';});
+ await page.evaluate(()=>{
+  let bar=document.querySelector('.main-buttons-container');if(!bar){bar=document.createElement('div');bar.className='main-buttons-container';document.body.append(bar)}stats.nativeBar=bar;
+  const foreign=document.createElement('div');foreign.id='foreign-native-widget';foreign.className='widget-button widget-in-interface-bar widget-addon_ml_foreign';foreign.setAttribute('widget-name','addon_ml_foreign');foreign.textContent='Other script';bar.append(foreign);
+  const main=document.createElement('div');main.id='fixture-gogatki-native';main.className='widget-button widget-in-interface-bar widget-gogatki_addonsManager';main.setAttribute('widget-name','gogatki_addonsManager');main.textContent='Gogatki';bar.append(main);
+  stats.bridge.widgetTile();stats.bridge.widgetTile('addon_ml_nested',true);stats.bridge.widgetTile('addon_ml_late',false,true);
+ });
+ await page.waitForFunction(()=>stats.bridge.widgets.slice(0,2).every(node=>!node.isConnected));
+ assert.deepEqual(await page.evaluate(()=>stats.bridge.nativeBars()),[null,0],'Only embedded MargoLab engines lose access to pinning targets');
+ await page.evaluate(()=>stats.bridge.finishWidget(2));await page.waitForFunction(()=>!stats.bridge.widgets[2].isConnected);
+ await page.evaluate(()=>stats.bridge.restoreWidget(0));await page.waitForFunction(()=>!stats.bridge.widgets[0].isConnected);
+ assert.equal(await page.evaluate(()=>document.getElementById('foreign-native-widget').isConnected&&document.getElementById('fixture-gogatki-native').isConnected),true,'Keep foreign widgets and the native Gogatki launcher');
+ await page.evaluate(()=>stats.bridge.widget('addon_ml_margo-booster'));
+ assert.deepEqual(await page.evaluate(()=>stats.widgets),[],'No MargoLab key can fall back to the real widget manager');
 }
 module.exports={uiProbe,verifyUiIsolation};
