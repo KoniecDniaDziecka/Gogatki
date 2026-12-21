@@ -118,8 +118,21 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
    const restored=await tile.boundingBox();assert.ok(Math.abs(restored.x-moved.x)<1&&Math.abs(restored.y-moved.y)<1,'floating position survives reload');
   }
   assert.equal(await page.locator('#gogatki-gift-options').isVisible(),false);
+  if(!standalone){
+   const dock=page.locator('#gogatki-tile-dock');
+   await dock.locator('.grip').dblclick();
+   assert.equal(await dock.getAttribute('data-collapsed'),'true');
+   assert.equal(await tile.isVisible(),true,'A ready Gift remains available with a collapsed dock');
+   assert.deepEqual(await tile.evaluate(n=>[n.offsetWidth,n.offsetHeight]),[42,42]);
+  }
   await tile.click({button:'right'});
   const options=page.locator('#gogatki-gift-options');await options.waitFor({state:'visible'});
+  if(!standalone){
+   const dock=page.locator('#gogatki-tile-dock');
+   assert.equal(await dock.getAttribute('data-collapsed'),'true','Gift options open without expanding the dock');
+   await dock.locator('.grip').click();
+   await tile.click({button:'right'});
+  }
   assert.equal(await tile.evaluate(node=>node.closest('#gogatki-tile-dock')!==null),!standalone,standalone?'independent floating tile':'uses real dock tile');
   await options.getByRole('button',{name:'Wczytaj postacie',exact:true}).click();
   await options.getByText('Wybrano 0 z 3 postaci.',{exact:true}).waitFor();
@@ -149,6 +162,10 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
     return{background:style.backgroundColor,border:style.borderTopWidth,radius:style.borderRadius,shadow:style.boxShadow,before:getComputedStyle(node,'::before').content,after:getComputedStyle(node,'::after').content};
    });
    assert.deepEqual(hoverStyle,{background:'rgba(0, 0, 0, 0)',border:'0px',radius:'0px',shadow:'none',before:'none',after:'none'},'Idle Gift has no circle or decoration, including on hover');
+   const dock=page.locator('#gogatki-tile-dock');
+   await dock.locator('.grip').dblclick();
+   assert.equal(await tile.isVisible(),false,'Collected rewards no longer pin Gift to the collapsed dock');
+   await dock.locator('.grip').click();
   }
   assert.equal(await page.evaluate(()=>window.name),'margonem-game-window','original window name restored after queue');
   assert.equal(run.results.length,2);assert.equal(run.results.reduce((n,r)=>n+r.promotionsClaimed,0),4);

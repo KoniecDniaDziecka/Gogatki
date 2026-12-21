@@ -174,6 +174,41 @@ async function dragTo(page, grip, x, y) {
         for (const [x,y] of [[0,0],[320,0],[320,240],[0,240]]) await dragTo(page, grip, x, y);
         const gift = await page.locator('#standalone-free-gift').boundingBox();
         assert.ok(gift.x >= -1 && gift.y >= -1 && gift.x + gift.width <= 321 && gift.y + gift.height <= 241, 'Enlarged Gift stays visible');
+        // A ready Gift lives outside the collapsed items, in both orientations.
+        await grip.dblclick();
+        const giftTile = page.locator('#standalone-free-gift');
+        for (const orientation of ['horizontal','vertical']) {
+            if (await host.getAttribute('data-orientation') !== orientation) await grip.click({button:'right'});
+            await settle(page);
+            assert.equal(await giftTile.isVisible(), true, 'Ready Gift stays visible when the dock is collapsed');
+            assert.equal(await host.locator('.persistent-tiles .gift-slot').count(), 1);
+            for (const [x,y] of [[0,0],[320,0],[320,240],[0,240]]) {
+                await dragTo(page, grip, x, y);
+                const r = await giftTile.boundingBox();
+                assert.ok(r.x >= -1 && r.y >= -1 && r.x+r.width <= 321 && r.y+r.height <= 241, 'Pinned Gift stays on-screen');
+            }
+            await page.evaluate(() => {document.getElementById('standalone-free-gift').dataset.reward='false';});
+            await settle(page);
+            assert.equal(await giftTile.isVisible(), false, 'Gift hides after the reward is collected');
+            await page.evaluate(() => {document.getElementById('standalone-free-gift').dataset.reward='true';});
+            await settle(page);
+            assert.equal(await giftTile.isVisible(), true, 'A new reward restores Gift without expanding the dock');
+        }
+        // Gift shares the persistent area with Hunter autoattack.
+        await page.evaluate(() => {
+            const hunter=document.createElement('div');hunter.id='wild-hunt-standalone';hunter.dataset.autoAttack='true';
+            hunter.attachShadow({mode:'open'}).innerHTML='<div class="panel collapsed"><button id="gear">Hunter</button></div>';
+            document.body.append(hunter);
+        });
+        await settle(page);
+        const hunterTile=page.locator('[data-gogatki-dock-item="wild-hunt-standalone"]').first();
+        assert.equal(await hunterTile.isVisible(), true);assert.equal(await giftTile.isVisible(), true);
+        await page.evaluate(() => {document.getElementById('standalone-free-gift').dataset.reward='false';});
+        await settle(page);
+        assert.equal(await giftTile.isVisible(), false);assert.equal(await hunterTile.isVisible(), true);
+        await page.evaluate(() => {document.getElementById('wild-hunt-standalone').remove();document.getElementById('standalone-free-gift').dataset.reward='true';});
+        await settle(page);
+        await grip.click();
         await grip.focus(); await page.keyboard.press('ArrowDown');
         const savedAnchor = await page.evaluate(() => saved['gogatki:tile-dock:anchor:v1']);
         assert.ok(savedAnchor);

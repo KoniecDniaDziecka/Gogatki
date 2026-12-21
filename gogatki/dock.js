@@ -245,7 +245,15 @@
         const otherTiles = root.querySelector('.tiles');
         const persistentTiles = root.querySelector('.persistent-tiles');
         function updatePersistentTiles() {
-            let visible = false;
+            const gift = entries.get('standalone-free-gift');
+            const pinnedGift = collapsed && gift?.docked && gift.node.dataset.reward === 'true';
+            // Move the existing slot so the real Gift keeps its handlers and pulse.
+            const giftParent = pinnedGift ? persistentTiles : otherTiles.parentElement;
+            if (giftSlot.parentElement !== giftParent) {
+                if (pinnedGift) giftParent.prepend(giftSlot);
+                else giftParent.insertBefore(giftSlot, otherTiles);
+            }
+            let visible = Boolean(pinnedGift);
             for (const entry of entries.values()) {
                 if (!entry.button) continue;
                 const pinned = collapsed && entry.spec.pinWhenAuto && entry.node.dataset.autoAttack === 'true';
