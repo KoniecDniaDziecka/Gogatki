@@ -167,6 +167,7 @@ ${scope} .checkbox-custom>.c-checkbox__label{flex:1;padding-left:0!important}
     const window = unsafeWindow;
     function createTileDock({onCleanup = () => {}} = {}) {
         const specs = [
+            {id:'gogatki-grupa-plus', name:'Grupa+', control:'.gear', shadow:true, clickToOpen:true, activeControl:true, activeEvent:'gogatki:toggle-active'},
             {id:'gogatki-stos-plus', name:'Stos+', control:'.gear', shadow:true, clickToOpen:true, icon:'stack'},
             {id:'gogatki-backpack', name:'Backpack', control:'.gear', shadow:true, clickToOpen:true},
             {id:'gogatki-booster-plus', name:'Booster+', control:'.gear', shadow:true, clickToOpen:true, activeControl:true, activeEvent:'gogatki:toggle-active'},
@@ -262,6 +263,7 @@ ${scope} .checkbox-custom>.c-checkbox__label{flex:1;padding-left:0!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle:hover{background:#ffffff0d!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[aria-expanded="true"],:root #gogatki-tile-dock > .gogatki-dock-toggle[data-active="true"]{color:#12c9bd!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle[data-gogatki-dock-item="gogatki-booster-plus"][data-active="false"]{color:#74838d!important}
+            :root #gogatki-tile-dock > .gogatki-dock-toggle[data-gogatki-dock-item="gogatki-grupa-plus"][data-active="false"]{color:#74838d!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle:focus-visible{outline:2px solid #12c9bd!important;outline-offset:2px}
             :root #gogatki-tile-dock > .gogatki-dock-toggle::before,:root #gogatki-tile-dock > .gogatki-dock-toggle::after{content:none!important;display:none!important}
             :root #gogatki-tile-dock > .gogatki-dock-toggle svg{display:block!important;width:18px!important;height:18px!important;color:inherit!important;pointer-events:none!important}

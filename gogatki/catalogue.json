@@ -2,6 +2,12 @@
   "schemaVersion": 1,
   "modules": [
     {
+      "id": "grupa-plus",
+      "name": "Grupa+",
+      "description": "Automatyczne zapraszanie przyjaciół, klanowiczów i sojuszników do grupy.",
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/grupa-plus.js?v=1.0.0"
+    },
+    {
       "id": "backpack",
       "name": "Backpack",
       "description": "Sortowanie i operacje na przedmiotach w torbach (NI).",
