@@ -98,12 +98,12 @@ const loader=fs.readFileSync(path.join(base,standalone?'standalone/gift.user.js'
   await page.evaluate(()=>{window.name='margonem-game-window';});
   const tile=page.locator('#standalone-free-gift');await tile.waitFor();
   await page.waitForFunction(()=>document.getElementById('standalone-free-gift')?.dataset.reward==='true');
-  if(!standalone){
+  {
    const rewardStyle=await tile.evaluate(node=>{
-    const box=node.getBoundingClientRect(),svg=node.querySelector('svg');
-    return{width:box.width,height:box.height,icon:parseFloat(getComputedStyle(svg).width),animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor};
+    const box=node.getBoundingClientRect(),svg=node.querySelector('svg'),button=node.querySelector('button');
+    return{width:box.width,height:box.height,icon:parseFloat(getComputedStyle(svg).width),animation:getComputedStyle(svg).animationName,border:getComputedStyle(node).borderTopColor,background:getComputedStyle(node).backgroundColor,header:getComputedStyle(node.querySelector('header')).backgroundColor,button:getComputedStyle(button).backgroundColor,color:getComputedStyle(svg).color};
    });
-   assert.deepEqual(rewardStyle,{width:42,height:42,icon:24,animation:'gogatki-gift-pulse',border:'rgb(102, 130, 152)'},'Reward keeps its enlarged animated tile');
+   assert.deepEqual(rewardStyle,{width:42,height:42,icon:24,animation:'gogatki-gift-pulse',border:standalone?'rgb(102, 130, 152)':'rgba(0, 0, 0, 0)',background:standalone?'rgba(23, 27, 32, 0.82)':'rgba(0, 0, 0, 0)',header:'rgba(0, 0, 0, 0)',button:'rgba(0, 0, 0, 0)',color:'rgb(18, 201, 189)'},'Ready Gift matches the dock while preserving its enlarged animated icon');
   }
   if(standalone){
    assert.equal(await page.locator('#gogatek-panel').count(),0,'no Gogatki panel');

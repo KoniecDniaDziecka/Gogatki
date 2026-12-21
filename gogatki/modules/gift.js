@@ -135,7 +135,7 @@
 
 // GOGATKI-NATIVE-WINDOWS-END
 
-// Gift 1.2.6 — przesuwane okienko odbioru nagrody z zapisem pozycji.
+// Gift 1.2.7 — pulsujący prezent w kolorach docka.
 GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych nagr\u00f3d z aktualno\u015bci i kalendarza.",start() {
     // Keep checkbox styling consistent in already installed Gogatki panels.
     const gogatkiRoot = unsafeWindow.GogatkiWindows.root(document.querySelector('#gogatek-panel'));
@@ -439,7 +439,7 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         return { result, promotionsClaimed };
     }
     const MIN_LEVEL = 25;
-    const GIFT_VERSION = '1.2.6';
+    const GIFT_VERSION = '1.2.7';
     const SWITCH_RETRY_DELAY = 15000;
     const eligible = char => Number.isFinite(Number(char?.lvl)) && Number(char.lvl) >= MIN_LEVEL;
     const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
@@ -1037,8 +1037,10 @@ GogatkiRuntime.register({id:"gift",name:"Gift",description:"Odbieranie darmowych
         panel = document.createElement('section'); panel.id = 'standalone-free-gift';
         panel.innerHTML = '<header><button type="button" data-check disabled title="Gift" aria-label="Gift"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13M12 8H7.5A2.5 2.5 0 1 1 10 5.5L12 8Zm0 0h4.5A2.5 2.5 0 1 0 14 5.5L12 8Z"/></svg></button></header>';
         style.textContent += `
-            :root #standalone-free-gift[data-reward="true"]{width:${Math.round(tileHeight * 1.5)}px;height:${Math.round(tileHeight * 1.5)}px}
-            :root #standalone-free-gift[data-reward="true"] header{height:100%}
+            :root #standalone-free-gift[data-reward="true"]{width:${Math.round(tileHeight * 1.5)}px;height:${Math.round(tileHeight * 1.5)}px;background:rgba(23,27,32,.82)!important;box-shadow:0 4px 16px #0006}
+            :root #standalone-free-gift[data-reward="true"] header{height:100%;background:transparent!important}
+            :root #standalone-free-gift[data-reward="true"] button{background:transparent!important;color:#12c9bd!important;border:0;box-shadow:none}
+            :root #standalone-free-gift[data-reward="true"] button:hover:not(:disabled){background:#ffffff0d!important}
             :root #standalone-free-gift[data-reward="true"] button svg{width:24px;height:24px;transform-origin:center;animation:gogatki-gift-pulse 1.4s ease-in-out infinite}
             @keyframes gogatki-gift-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.14)}}
             @media(prefers-reduced-motion:reduce){:root #standalone-free-gift[data-reward="true"] button svg{animation:none}}

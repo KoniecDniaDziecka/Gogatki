@@ -89,7 +89,7 @@
       "id": "gift",
       "name": "Gift",
       "description": "Odbieranie darmowych nagród z aktualności i kalendarza.",
-      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/gift.js?v=1.2.6&ui=ni-native5"
+      "url": "https://raw.githubusercontent.com/KoniecDniaDziecka/Gogatki/main/gogatki/modules/gift.js?v=1.2.7&ui=ni-native5"
     },
     {
       "id": "wolacz-ide",
