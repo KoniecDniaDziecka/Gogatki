@@ -28,7 +28,7 @@ async function appearance(locator){return locator.evaluate(e=>{const s=getComput
    surface.querySelector('#mixed').indeterminate=true;
    window.changes=[];surface.addEventListener('change',e=>changes.push(e.target.id));
   },{source,controls});
-  assert.equal(await page.evaluate(()=>GogatkiWindows.version),6);
+  assert.equal(await page.evaluate(()=>GogatkiWindows.version),7);
   const addon=page.locator('#addon'),plain=addon.locator('#plain'),native=addon.locator('#native');
   const expected={width:'14px',height:'14px',appearance:'none',background:'rgb(37, 43, 49)',border:'rgb(102, 130, 152)',opacity:'1',position:'relative',tick:'none',tickDisplay:'none',outline:'none'};
   assert.deepEqual(await appearance(plain),expected);
