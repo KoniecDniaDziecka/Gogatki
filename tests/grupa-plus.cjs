@@ -7,7 +7,7 @@ const base = path.join(__dirname, '..');
 const core = fs.readFileSync(path.join(base, 'sources/grupa-plus/core.js'), 'utf8');
 const source = fs.readFileSync(path.join(base, 'gogatki/modules/grupa-plus.js'), 'utf8');
 const dock = fs.readFileSync(path.join(base, 'gogatki/dock.js'), 'utf8');
-const api = vm.runInNewContext(core + '\n({groupMembers,createGroupController})');
+const api = vm.runInNewContext(core + '\n({groupMembers,groupPacketMembers,createGroupController})');
 let checks = 0;
 function eq(actual, expected, message) { assert.deepEqual(actual, expected, message); checks++; }
 function unitFixture() {
@@ -24,12 +24,16 @@ for (const flag of [true, 1, '1']) {
 for (const flag of [false, 0, '0', undefined]) eq(normalized(new Map([[1, { leader: flag }]])), [{ id: '1', leader: false }], 'False flags never grant leadership');
 eq(normalized(undefined), null, 'Unknown party data is not treated as solo');
 eq(normalized({ 1: null }), null, 'Malformed party data blocks invites');
+for (const value of [null, false, 0, {}, { members: {} }]) eq(JSON.stringify(api.groupPacketMembers(value)), '[]', 'Explicit empty party packets mean solo');
+eq(JSON.stringify(api.groupPacketMembers({ members: { 1: { commander: '1' } } })), '[{"id":"1","leader":true}]', 'Raw party packets use commander');
 for (const members of [[], [{ id: '1', leader: true }, { id: '9', leader: false }]]) {
   const f = unitFixture(); f.game.members = members;
   f.game.players = [{ id: 2, relation: 2 }, { id: 3, relation: 4 }, { id: 4, relation: 5 }];
   f.tick(); f.advance(1500); f.advance(1500);
   eq(f.requests, ['2', '3', '4'], 'Solo and commander invite all selected friendly relations');
-  f.advance(300000); eq(f.requests.length, 3, 'Never repeat while the same player remains visible');
+  f.advance(6999); eq(f.requests.length, 3, 'Do not retry earlier than ten seconds');
+  f.advance(1); f.advance(1500); f.advance(1500);
+  eq(f.requests, ['2', '3', '4', '2', '3', '4'], 'Repeat invitations for players still visible and not in the group');
 }
 for (const patch of [
   { ready: false }, { active: false }, { members: null }, { inBattle: true },
@@ -58,7 +62,7 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
   f.tick(); eq(f.requests, ['2'], 'Current party members are skipped');
   f.game.players = []; f.tick(); f.game.players = [{ id: 2, relation: 2 }]; f.tick();
   eq(f.requests, ['2'], 'Disappearance and immediate reappearance do not spam invitations');
-  f.advance(120000); eq(f.requests, ['2', '2'], 'A later new encounter can be invited again');
+  f.advance(10000); eq(f.requests, ['2', '2'], 'A later new encounter can be invited again');
   f.game.map = '2'; f.tick(); eq(f.requests.length, 2, 'Changing maps does not bypass the cooldown');
   f.game.character = 'a:7'; f.game.hero = '7'; f.game.members = []; f.tick();
   eq(f.requests.length, 3, 'A different character has independent invitation history');
@@ -68,6 +72,13 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
   const f = unitFixture(); f.game.players = [{ id: 2, relation: 2 }];
   tick = api.createGroupController({ snapshot: () => f.game, now: () => 1, report() {}, send() { sent++; tick(); throw Error('Rejected'); } }).tick;
   tick(); tick(); eq(sent, 1, 'Reentrant callbacks and errors never resend the same invitation');
+}
+{
+  const f = unitFixture(); f.game.players = Array.from({ length: 10 }, (_, i) => ({ id: i + 2, relation: 2 }));
+  f.tick(); for (let i = 1; i < 10; i++) f.advance(1500);
+  eq(new Set(f.requests).size, 10, 'Retries never starve players who have not yet been invited');
+  f.game.members = [{ id: '1', leader: true }, ...f.requests.map(id => ({ id, leader: false }))];
+  f.advance(10000); eq(f.requests.length, 10, 'Accepted invitations are not retried');
 }
 
 (async () => {
@@ -88,6 +99,13 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
       const hero = { id: 1, nick: 'Self', x: 1, y: 1 }, map = { id: 1 };
       if (ni) window.Engine = { hero: { d: hero }, map: { d: map }, party: null, others: { check: () => Object.fromEntries(Object.entries(players).map(([id, d]) => [id, { d }])) }, lock: { check: () => fighting } };
       else { window.hero = hero; window.map = map; window.g = { other: players, party: {}, lock: { check: () => fighting } }; }
+      window.nativeParser = function(packet) {
+        window.parserReceiver = this;
+        if (window.consumeParty) delete packet.party;
+        return 'original parser result';
+      };
+      if (ni) Engine.communication = { parseJSON: nativeParser }; else window.parseInput = nativeParser;
+      window.parseGame = packet => ni ? Engine.communication.parseJSON(packet) : window.parseInput(packet);
       window.setParty = members => {
         if (ni) Engine.party = members === null ? null : { getMembers: () => new Map(Object.entries(members)) };
         else g.party = members || {};
@@ -173,6 +191,56 @@ for (const patch of [{ id: 1 }, { id: 'x&party' }, { party: 9 }, { party: '1' },
       await restoredButton.click({ button: 'right' });
       eq(await restore.evaluate(() => requests), ['party&a=inv&id=2'], 'Restored instance invites when enabled');
       await done(restore);
+
+      const retries = await fixture(ni);
+      await retries.evaluate(() => {
+        // NI keeps a permanent party manager with undefined/null members when solo.
+        if (window.Engine) Engine.party = { getMembers: () => undefined };
+        players[2] = { id: 2, relation: 2 };
+        advance(0); advance(9999);
+      });
+      eq(await retries.evaluate(() => requests.length), 1, 'A permanent empty NI manager is not unknown party data');
+      await retries.evaluate(() => { advance(1); });
+      eq(await retries.evaluate(() => requests.length), 2, 'Visible players are invited again after ten seconds');
+      await retries.evaluate(() => {
+        consumeParty = true;
+        window.parseResult = parseGame({ party: { members: { 1: { commander: '0' }, 9: { commander: '1' } } } });
+        advance(10000);
+      });
+      eq(await retries.evaluate(() => requests.length), 2, 'A raw non-commander update immediately blocks retries');
+      eq(await retries.evaluate(() => parseResult), 'original parser result', 'Parser return value is preserved');
+      eq(await retries.evaluate(() => parserReceiver === (window.Engine?.communication || window)), true, 'Parser receiver is preserved');
+      await retries.evaluate(() => { parseGame({ party: {} }); advance(0); });
+      eq(await retries.evaluate(() => requests.length), 3, 'Leaving a group resumes invites even if native data is stale or absent');
+      assert.doesNotMatch(await retries.locator('.status').textContent(), /Oczekiwanie na dane grupy/); checks++;
+      await retries.evaluate(() => {
+        parseGame({ party: { members: { 1: { commander: '1' }, 2: { commander: '0' } } } });
+        advance(30000);
+      });
+      eq(await retries.evaluate(() => requests.length), 3, 'Joining the party stops invitations for that player');
+      await retries.evaluate(() => {
+        parseGame({ party: { members: { 1: { commander: '0' }, 9: { commander: '1' } } } }); advance(10000);
+      });
+      eq(await retries.evaluate(() => requests.length), 3, 'Losing commander status stops all retries');
+      await retries.evaluate(() => {
+        // The game can replace its parser; the observer reconnects on the next poll.
+        if (window.Engine) Engine.communication.parseJSON = nativeParser; else window.parseInput = nativeParser;
+        advance(0); parseGame({ party: {} }); advance(0);
+      });
+      eq(await retries.evaluate(() => requests.length), 4, 'Leaving still works after the game replaces its parser');
+      await retries.evaluate(() => {
+        (window.Engine?.hero.d || window.hero).id = 99;
+        setParty({ 99: { leader: 0, r: 0 }, 9: { leader: 1, r: 1 } }); advance(10000);
+      });
+      eq(await retries.evaluate(() => requests.length), 4, 'A cached solo packet cannot authorize a different character');
+      await retries.evaluate(() => {
+        (window.Engine?.hero.d || window.hero).id = 1;
+        setParty({ 1: { leader: 0, r: 0 }, 9: { leader: 1, r: 1 } }); advance(10000);
+      });
+      eq(await retries.evaluate(() => requests.length), 4, 'Switching back cannot revive cached party permissions');
+      await retries.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+      eq(await retries.evaluate(() => (window.Engine?.communication.parseJSON || window.parseInput) === nativeParser), true, 'Cleanup restores the current native parser');
+      await done(retries);
     }
     console.log('Grupa+: ' + checks + ' checks passed (leadership, NI/SI, filters, pacing, cooldown, dock, native windows, global persistence and cleanup).');
   } finally { await browser.close(); }

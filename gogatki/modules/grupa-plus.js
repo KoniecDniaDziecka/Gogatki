@@ -160,7 +160,7 @@ ${scope} .checkbox-custom>.c-checkbox__label{flex:1;padding-left:0!important}
 
 // GOGATKI-NATIVE-WINDOWS-END
 
-// Grupa+ 1.0.0 — automatic invitations for visible friendly players.
+// Grupa+ 1.0.1 — retry invitations and track party changes, including leaving a group.
 GogatkiRuntime.register({
   id: 'grupa-plus', name: 'Grupa+',
   description: 'Automatyczne zapraszanie przyjaciół, klanowiczów i sojuszników do grupy.',
@@ -187,20 +187,24 @@ function groupMembers(value) {
   }
   return members;
 }
+function groupPacketMembers(value) {
+  if (value == null || value === false || value === 0) return [];
+  if (typeof value !== 'object') return null;
+  if (Object.hasOwn(value, 'members')) return groupMembers(value.members ?? {});
+  return groupMembers(value);
+}
 function createGroupController({ snapshot, send, report, now = Date.now }) {
-  let context = '', map = '', nextInviteAt = 0, sending = false;
-  const offered = new Set(), attempts = new Map();
+  const retryMs = 10000;
+  let context = '', nextInviteAt = 0, sending = false;
+  const attempts = new Map();
   function tick() {
     const game = snapshot();
     if (!game.ready) { report('Oczekiwanie na dane gry…'); return; }
     if (context !== game.character) {
-      context = game.character; offered.clear(); attempts.clear(); nextInviteAt = 0;
+      context = game.character; attempts.clear(); nextInviteAt = 0;
     }
-    if (map !== game.map) { map = game.map; offered.clear(); }
     const visible = new Set(game.players.map(player => String(player.id)));
-    for (const id of offered) if (!visible.has(id)) offered.delete(id);
-    // Keep a short cooldown across map changes, without keeping an unbounded history.
-    for (const [id, at] of attempts) if (now() - at >= 120000 && !visible.has(id)) attempts.delete(id);
+    for (const [id, at] of attempts) if (now() - at >= retryMs && !visible.has(id)) attempts.delete(id);
     if (!game.active) { report('Automatyczne zapraszanie wyłączone.'); return; }
     if (game.members === null) { report('Oczekiwanie na dane grupy…'); return; }
     if (game.members.length && !game.members.some(member => member.id === game.hero && member.leader)) {
@@ -211,17 +215,20 @@ function createGroupController({ snapshot, send, report, now = Date.now }) {
     if (sending || now() < nextInviteAt) return;
     const members = new Set(game.members.map(member => member.id));
     const options = { 2: game.friends, 4: game.clan, 5: game.allies };
-    const player = game.players.find(player => {
+    const candidates = game.players.filter(player => {
       const id = String(player.id), party = player.party;
       return /^\d+$/.test(id) && Number(id) > 0 && id !== game.hero && options[Number(player.relation)] === true &&
         !groupFlag(player.del) && !groupFlag(player.stasis) && !groupFlag(player.fighting) &&
         (party == null || party === false || party === 0 || party === '0' || party === '') &&
-        !members.has(id) && !offered.has(id) && (!attempts.has(id) || now() - attempts.get(id) >= 120000);
+        !members.has(id) && (!attempts.has(id) || now() - attempts.get(id) >= retryMs);
     });
+    // New players first, then the oldest invitation: nobody is starved by retries.
+    candidates.sort((a, b) => (attempts.get(String(a.id)) ?? -Infinity) - (attempts.get(String(b.id)) ?? -Infinity));
+    const player = candidates[0];
     if (!player) { report('Oczekiwanie na przyjaciół, klanowiczów lub sojuszników.'); return; }
     const id = String(player.id);
     // Claim before sending: synchronous callbacks or overlapping polls cannot duplicate it.
-    offered.add(id); attempts.set(id, now()); nextInviteAt = now() + 1500;
+    attempts.set(id, now()); nextInviteAt = now() + 1500;
     sending = true;
     try { send(id, player); }
     catch (error) { report('Nie udało się wysłać zaproszenia: ' + (error.message || error)); }
@@ -241,9 +248,16 @@ for (const name of Object.keys(defaults)) {
   if (typeof saved?.[name] === typeof defaults[name] && (typeof saved[name] !== 'number' || Number.isFinite(saved[name]))) state[name] = saved[name];
 }
 let host, root, stopped = false, interval;
+let partyCache, partyCharacter, parserOwner, parserName, parserWrapper;
 const removers = [];
 const engine = () => window.Engine?.hero?.d ? window.Engine : null;
 const hero = () => engine()?.hero.d || window.hero;
+const characterKey = () => location.hostname + ':' + hero()?.id;
+function syncPartyCharacter() {
+  const character = characterKey();
+  if (partyCharacter !== character) { partyCharacter = character; partyCache = undefined; }
+  return character;
+}
 const save = () => { try { GM_setValue(key, { ...state }); } catch {} };
 function listen(owner, event, callback, options) {
   owner.addEventListener(event, callback, options);
@@ -253,14 +267,45 @@ function report(text) {
   const node = root?.querySelector('.status');
   if (node && node.textContent !== text) node.textContent = text;
 }
+function captureParty(packet) {
+  if (packet && typeof packet === 'object' && Object.hasOwn(packet, 'party')) {
+    partyCache = { character: syncPartyCharacter(), members: groupPacketMembers(packet.party) };
+  }
+}
+function hookPartyUpdates() {
+  const current = engine(), owner = current?.communication || window, name = current ? 'parseJSON' : 'parseInput';
+  if (owner === parserOwner && name === parserName && owner[name] === parserWrapper) return;
+  if (typeof owner[name] !== 'function') return;
+  const original = owner[name];
+  function wrapped(...args) {
+    // Copy before the parser can consume or mutate the packet, publish after it succeeds.
+    const hasParty = !stopped && args[0] && Object.hasOwn(args[0], 'party');
+    const members = hasParty ? groupPacketMembers(args[0].party) : null;
+    const result = Reflect.apply(original, this, args);
+    if (hasParty && !stopped) partyCache = { character: syncPartyCharacter(), members };
+    return result;
+  }
+  owner[name] = wrapped;
+  parserOwner = owner; parserName = name; parserWrapper = wrapped;
+  removers.push(() => { if (owner[name] === wrapped) owner[name] = original; });
+}
 function snapshot() {
+  syncPartyCharacter();
   const current = engine(), own = hero();
   const others = current ? current.others?.check?.() : window.g?.other;
   const ready = !!own?.id && others != null && typeof window._g === 'function';
   let members = null;
   if (ready) {
-    if (current) members = !current.party ? [] : groupMembers(current.party.getMembers?.());
+    if (current) {
+      if (!current.party) members = [];
+      else if (typeof current.party.getMembers === 'function') {
+        // NI keeps the party manager alive after leaving; no members means solo.
+        const data = current.party.getMembers();
+        members = data == null ? [] : groupMembers(data);
+      }
+    }
     else members = window.g.party == null ? [] : groupMembers(window.g.party.members || window.g.party);
+    if (partyCache?.character === characterKey()) members = partyCache.members;
   }
   const entries = groupEntries(others) || [];
   return {
@@ -275,6 +320,7 @@ const controller = createGroupController({ snapshot, report, send(id, player) {
   const character = String(hero()?.id);
   window._g('party&a=inv&id=' + encodeURIComponent(id), packet => {
     if (stopped || character !== String(hero()?.id) || !state.active) return;
+    captureParty(packet);
     if (packet?.e === 'error' || packet?.error || packet?.warning || packet?.alert) {
       const detail = packet.error || packet.warning || packet.alert || 'Gra odrzuciła zaproszenie.';
       report(typeof detail === 'string' ? detail : 'Gra odrzuciła zaproszenie.');
@@ -343,6 +389,7 @@ function createPanel() {
 function poll() {
   if (stopped) return;
   try {
+    hookPartyUpdates();
     if (!host && document.body && hero()?.id) createPanel();
     if (host) controller.tick();
   } catch (error) { report('Oczekiwanie na dane gry…'); console.error('[Grupa+]', error); }

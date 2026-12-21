@@ -9,9 +9,16 @@ for (const name of Object.keys(defaults)) {
   if (typeof saved?.[name] === typeof defaults[name] && (typeof saved[name] !== 'number' || Number.isFinite(saved[name]))) state[name] = saved[name];
 }
 let host, root, stopped = false, interval;
+let partyCache, partyCharacter, parserOwner, parserName, parserWrapper;
 const removers = [];
 const engine = () => window.Engine?.hero?.d ? window.Engine : null;
 const hero = () => engine()?.hero.d || window.hero;
+const characterKey = () => location.hostname + ':' + hero()?.id;
+function syncPartyCharacter() {
+  const character = characterKey();
+  if (partyCharacter !== character) { partyCharacter = character; partyCache = undefined; }
+  return character;
+}
 const save = () => { try { GM_setValue(key, { ...state }); } catch {} };
 function listen(owner, event, callback, options) {
   owner.addEventListener(event, callback, options);
@@ -21,14 +28,45 @@ function report(text) {
   const node = root?.querySelector('.status');
   if (node && node.textContent !== text) node.textContent = text;
 }
+function captureParty(packet) {
+  if (packet && typeof packet === 'object' && Object.hasOwn(packet, 'party')) {
+    partyCache = { character: syncPartyCharacter(), members: groupPacketMembers(packet.party) };
+  }
+}
+function hookPartyUpdates() {
+  const current = engine(), owner = current?.communication || window, name = current ? 'parseJSON' : 'parseInput';
+  if (owner === parserOwner && name === parserName && owner[name] === parserWrapper) return;
+  if (typeof owner[name] !== 'function') return;
+  const original = owner[name];
+  function wrapped(...args) {
+    // Copy before the parser can consume or mutate the packet, publish after it succeeds.
+    const hasParty = !stopped && args[0] && Object.hasOwn(args[0], 'party');
+    const members = hasParty ? groupPacketMembers(args[0].party) : null;
+    const result = Reflect.apply(original, this, args);
+    if (hasParty && !stopped) partyCache = { character: syncPartyCharacter(), members };
+    return result;
+  }
+  owner[name] = wrapped;
+  parserOwner = owner; parserName = name; parserWrapper = wrapped;
+  removers.push(() => { if (owner[name] === wrapped) owner[name] = original; });
+}
 function snapshot() {
+  syncPartyCharacter();
   const current = engine(), own = hero();
   const others = current ? current.others?.check?.() : window.g?.other;
   const ready = !!own?.id && others != null && typeof window._g === 'function';
   let members = null;
   if (ready) {
-    if (current) members = !current.party ? [] : groupMembers(current.party.getMembers?.());
+    if (current) {
+      if (!current.party) members = [];
+      else if (typeof current.party.getMembers === 'function') {
+        // NI keeps the party manager alive after leaving; no members means solo.
+        const data = current.party.getMembers();
+        members = data == null ? [] : groupMembers(data);
+      }
+    }
     else members = window.g.party == null ? [] : groupMembers(window.g.party.members || window.g.party);
+    if (partyCache?.character === characterKey()) members = partyCache.members;
   }
   const entries = groupEntries(others) || [];
   return {
@@ -43,6 +81,7 @@ const controller = createGroupController({ snapshot, report, send(id, player) {
   const character = String(hero()?.id);
   window._g('party&a=inv&id=' + encodeURIComponent(id), packet => {
     if (stopped || character !== String(hero()?.id) || !state.active) return;
+    captureParty(packet);
     if (packet?.e === 'error' || packet?.error || packet?.warning || packet?.alert) {
       const detail = packet.error || packet.warning || packet.alert || 'Gra odrzuciła zaproszenie.';
       report(typeof detail === 'string' ? detail : 'Gra odrzuciła zaproszenie.');
@@ -111,6 +150,7 @@ function createPanel() {
 function poll() {
   if (stopped) return;
   try {
+    hookPartyUpdates();
     if (!host && document.body && hero()?.id) createPanel();
     if (host) controller.tick();
   } catch (error) { report('Oczekiwanie na dane gry…'); console.error('[Grupa+]', error); }

@@ -17,20 +17,24 @@ function groupMembers(value) {
   }
   return members;
 }
+function groupPacketMembers(value) {
+  if (value == null || value === false || value === 0) return [];
+  if (typeof value !== 'object') return null;
+  if (Object.hasOwn(value, 'members')) return groupMembers(value.members ?? {});
+  return groupMembers(value);
+}
 function createGroupController({ snapshot, send, report, now = Date.now }) {
-  let context = '', map = '', nextInviteAt = 0, sending = false;
-  const offered = new Set(), attempts = new Map();
+  const retryMs = 10000;
+  let context = '', nextInviteAt = 0, sending = false;
+  const attempts = new Map();
   function tick() {
     const game = snapshot();
     if (!game.ready) { report('Oczekiwanie na dane gry…'); return; }
     if (context !== game.character) {
-      context = game.character; offered.clear(); attempts.clear(); nextInviteAt = 0;
+      context = game.character; attempts.clear(); nextInviteAt = 0;
     }
-    if (map !== game.map) { map = game.map; offered.clear(); }
     const visible = new Set(game.players.map(player => String(player.id)));
-    for (const id of offered) if (!visible.has(id)) offered.delete(id);
-    // Keep a short cooldown across map changes, without keeping an unbounded history.
-    for (const [id, at] of attempts) if (now() - at >= 120000 && !visible.has(id)) attempts.delete(id);
+    for (const [id, at] of attempts) if (now() - at >= retryMs && !visible.has(id)) attempts.delete(id);
     if (!game.active) { report('Automatyczne zapraszanie wyłączone.'); return; }
     if (game.members === null) { report('Oczekiwanie na dane grupy…'); return; }
     if (game.members.length && !game.members.some(member => member.id === game.hero && member.leader)) {
@@ -41,17 +45,20 @@ function createGroupController({ snapshot, send, report, now = Date.now }) {
     if (sending || now() < nextInviteAt) return;
     const members = new Set(game.members.map(member => member.id));
     const options = { 2: game.friends, 4: game.clan, 5: game.allies };
-    const player = game.players.find(player => {
+    const candidates = game.players.filter(player => {
       const id = String(player.id), party = player.party;
       return /^\d+$/.test(id) && Number(id) > 0 && id !== game.hero && options[Number(player.relation)] === true &&
         !groupFlag(player.del) && !groupFlag(player.stasis) && !groupFlag(player.fighting) &&
         (party == null || party === false || party === 0 || party === '0' || party === '') &&
-        !members.has(id) && !offered.has(id) && (!attempts.has(id) || now() - attempts.get(id) >= 120000);
+        !members.has(id) && (!attempts.has(id) || now() - attempts.get(id) >= retryMs);
     });
+    // New players first, then the oldest invitation: nobody is starved by retries.
+    candidates.sort((a, b) => (attempts.get(String(a.id)) ?? -Infinity) - (attempts.get(String(b.id)) ?? -Infinity));
+    const player = candidates[0];
     if (!player) { report('Oczekiwanie na przyjaciół, klanowiczów lub sojuszników.'); return; }
     const id = String(player.id);
     // Claim before sending: synchronous callbacks or overlapping polls cannot duplicate it.
-    offered.add(id); attempts.set(id, now()); nextInviteAt = now() + 1500;
+    attempts.set(id, now()); nextInviteAt = now() + 1500;
     sending = true;
     try { send(id, player); }
     catch (error) { report('Nie udało się wysłać zaproszenia: ' + (error.message || error)); }
